@@ -142,3 +142,15 @@ def answer_callback(cq_id: str) -> None:
         _call("answerCallbackQuery", {"callback_query_id": cq_id}, timeout=5)
     except WhatsAppError:
         pass  # only stops the button spinner; never block the update on it
+
+
+def setup(base_url: str) -> dict:
+    """Run inside AWS (Telegram is blocked from our PCs): point the bot at our webhook."""
+    me = _call("getMe", {})
+    _call("setWebhook", {"url": base_url.rstrip("/") + "/telegram", "secret_token": WEBHOOK_SECRET,
+                         "allowed_updates": ["message", "callback_query"], "drop_pending_updates": True})
+    _call("setMyCommands", {"commands": [{"command": "today", "description": "Today's numbers (owner)"},
+                                         {"command": "reminders", "description": "Approve payment reminders (owner)"}]})
+    info = _call("getWebhookInfo", {})
+    return {"username": me.get("username"), "webhook_set": bool(info.get("url")),
+            "pending": info.get("pending_update_count"), "last_error": info.get("last_error_message")}

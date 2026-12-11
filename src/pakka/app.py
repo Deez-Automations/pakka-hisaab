@@ -250,6 +250,11 @@ def handler(event, context):
     if "requestContext" not in event and event.get("pakka_job") in ("tw_inbound", "vg_inbound", "tg_inbound"):
         bot.handle_message(event["message"], event.get("names") or {}, event.get("url", ""), process_photo, resolve)
         return {"ok": True}
+    if "requestContext" not in event and event.get("pakka_job") == "tg_setup":  # IAM-only direct invoke
+        try:
+            return tg.setup(event["url"])
+        except wa.WhatsAppError as ex:
+            return {"error": str(ex)[:300]}
     method = event.get("requestContext", {}).get("http", {}).get("method", "GET")
     path = event.get("rawPath", "/")
     try:
