@@ -92,6 +92,8 @@ def role(table_arn: str) -> str:
         {"Sid": "Evidence", "Effect": "Allow", "Action": ["s3:PutObject", "s3:GetObject"],
          "Resource": f"arn:aws:s3:::{BUCKET}/photos/*"},
         {"Sid": "ReadParchi", "Effect": "Allow", "Action": ["bedrock:InvokeModel"], "Resource": profiles + models},
+        {"Sid": "AsyncSelf", "Effect": "Allow", "Action": ["lambda:InvokeFunction"],
+         "Resource": f"arn:aws:lambda:{REGION}:{acct}:function:{FN}"},
         {"Sid": "Logs", "Effect": "Allow", "Action": ["logs:CreateLogStream", "logs:PutLogEvents"],
          "Resource": f"arn:aws:logs:{REGION}:{acct}:log-group:/aws/lambda/{FN}:*"},
     ]}
@@ -118,9 +120,29 @@ def package() -> bytes:
     return buf.getvalue()
 
 
+META_FILE = Path.home() / ".pakka" / "meta.env"
+VERIFY_FILE = Path.home() / ".pakka" / "wa-verify-token.txt"
+META_KEYS = ("META_APP_SECRET", "WHATSAPP_PHONE_NUMBER_ID", "WHATSAPP_TOKEN", "OWNER_NUMBER",
+             "STAFF_NUMBERS", "DEMO_BUYER_NUMBER", "WA_GRAPH_VERSION")
+
+
+def meta_env() -> dict:
+    """WhatsApp secrets from ~/.pakka/meta.env (outside the repo) plus a generated verify token."""
+    if not VERIFY_FILE.exists():
+        VERIFY_FILE.write_text(secrets.token_urlsafe(24), encoding="utf-8")
+    out = {"WA_VERIFY_TOKEN": VERIFY_FILE.read_text(encoding="utf-8").strip()}
+    if META_FILE.exists():
+        for line in META_FILE.read_text(encoding="utf-8").splitlines():
+            k, _, v = line.partition("=")
+            if k.strip() in META_KEYS and v.strip():
+                out[k.strip()] = v.strip()
+    print("whatsapp settings:", ", ".join(sorted(k for k in out if k != "WA_VERIFY_TOKEN")) or "none yet")
+    return out
+
+
 def function(role_arn: str) -> str:
     env = {"Variables": {"PAKKA_TABLE": TABLE, "PAKKA_BUCKET": BUCKET, "PAKKA_BIZ": "demo",
-                         "PAKKA_TOKEN_SHA256": pin_hash()}}
+                         "PAKKA_TOKEN_SHA256": pin_hash(), **meta_env()}}
     code = package()
     try:
         logs.create_log_group(logGroupName=f"/aws/lambda/{FN}")

@@ -6,6 +6,8 @@ Routes
   POST /api/resolve           owner fixes a flagged parchi (re-checked by code)
   POST /api/reminders/approve owner approves the morning reminder batch (rule 3)
   GET  /api/khata.csv         end-of-day khata for accounting software (PIN in header only)
+  GET  /webhook               Meta's verify handshake (verify token)
+  POST /webhook               WhatsApp messages (signature-checked, then processed async)
 
 Parchi photos arrive ONLY through WhatsApp (webhook). The dashboard is where the owner looks,
 fixes flagged parchis and approves reminders. DEMO DATA is loaded with deploy/seed_demo.py.
@@ -25,7 +27,7 @@ import os
 from datetime import timedelta
 from pathlib import Path
 
-from . import ledger, store
+from . import bot, ledger, store, whatsapp as wa
 from .checks import FAILED, UNVERIFIABLE, VERIFIED, check_parchi
 from .reader import read_with_ladder
 
@@ -86,7 +88,8 @@ def _verdict_payload(v) -> dict:
             "problems": [{"check": f.check, "field": f.field, "en": f.detail, "ur": f.ur} for f in v.failures]}
 
 
-def process_photo(data: bytes, fmt: str, kind: str, sender: str, msg_id: str | None = None) -> dict:
+def process_photo(data: bytes, fmt: str, kind: str, sender: str, msg_id: str | None = None,
+                  sender_wa: str | None = None) -> dict:
     if msg_id and not store.claim_message(msg_id):
         return {"duplicate": True}
     eid = store.new_id()
@@ -99,6 +102,7 @@ def process_photo(data: bytes, fmt: str, kind: str, sender: str, msg_id: str | N
     created = store.now_iso()
     e = {
         "id": eid, "created_at": created, "kind": kind, "sent_by": sender, "photo": photo_key,
+        "via": "WhatsApp" if sender_wa else "dashboard", "sender_wa": sender_wa,
         "fields": f, "original": f, "party_key": party, "known_party": known_party,
         "verdict": v.status, "check": _verdict_payload(v), "disagree": res["disagree"],
         "models": [r.get("model", "") for r in res["reads"]], "reads": len(res["reads"]),
@@ -113,7 +117,8 @@ def process_photo(data: bytes, fmt: str, kind: str, sender: str, msg_id: str | N
     if ledger.entry_udhaar(tmp) > 0:
         e["due_date"] = (ledger.now_pkt().date() + timedelta(days=ledger.DEFAULT_TERMS_DAYS)).isoformat()
     store.save_entry(e)
-    store.add_event("parchi_received", {"entry": eid, "by": sender, "verdict": v.status, "reads": e["reads"]})
+    store.add_event("parchi_received", {"entry": eid, "by": sender, "verdict": v.status, "reads": e["reads"],
+                                        "party": party})
     return e
 
 
@@ -152,7 +157,7 @@ def state() -> dict:
     st = ledger.stock(es, store.opening_stock())
     out_entries = []
     for e in sorted(es, key=lambda x: x["created_at"], reverse=True)[:60]:
-        x = {k: e[k] for k in e if k not in ("original",)}
+        x = {k: e[k] for k in e if k not in ("original", "sender_wa")}  # phone numbers stay server-side
         x["udhaar"] = ledger.entry_udhaar(e)
         x["photo_url"] = store.photo_url(e["photo"]) if e.get("photo") else None
         out_entries.append(x)
@@ -214,10 +219,41 @@ def seed() -> dict:
 
 # ---------- router ----------
 
+def _raw(event) -> bytes:
+    raw = event.get("body") or ""
+    if len(raw) > MAX_BODY:
+        raise ValueError("request too large")
+    return base64.b64decode(raw) if event.get("isBase64Encoded") else raw.encode("utf-8")
+
+
+def _dashboard_url(event) -> str:
+    return "https://" + event.get("requestContext", {}).get("domainName", "") + "/"
+
+
 def handler(event, context):
+    # async job (only reachable by this function invoking itself; URL events always carry requestContext.http)
+    if event.get("pakka_job") == "wa_inbound" and "requestContext" not in event:
+        bot.handle_webhook(event["payload"], event.get("url", ""), process_photo, resolve)
+        return {"ok": True}
     method = event.get("requestContext", {}).get("http", {}).get("method", "GET")
     path = event.get("rawPath", "/")
     try:
+        if path == "/webhook" and method == "GET":
+            ch = wa.verify_challenge(event.get("queryStringParameters") or {})
+            return _resp(200, ch, "text/plain") if ch is not None else _resp(403, {"error": "forbidden"})
+        if path == "/webhook" and method == "POST":
+            raw = _raw(event)
+            sig = {k.lower(): v for k, v in (event.get("headers") or {}).items()}.get("x-hub-signature-256")
+            if not wa.valid_signature(raw, sig):
+                return _resp(401, {"error": "bad signature"})
+            payload = json.loads(raw or b"{}")
+            if any(ch.get("value", {}).get("messages") for en in payload.get("entry") or [] for ch in en.get("changes") or []):
+                import boto3  # acknowledge Meta at once; the AI read happens in a separate invocation
+                boto3.client("lambda").invoke(
+                    FunctionName=os.environ["AWS_LAMBDA_FUNCTION_NAME"], InvocationType="Event",
+                    Payload=json.dumps({"pakka_job": "wa_inbound", "payload": payload,
+                                        "url": _dashboard_url(event)}).encode())
+            return _resp(200, {"ok": True})
         if method == "GET" and path in ("/", "/index.html"):
             return _resp(200, HTML, "text/html; charset=utf-8",
                          {"content-security-policy": "default-src 'self'; img-src 'self' https://*.amazonaws.com data:; "
@@ -239,11 +275,9 @@ def handler(event, context):
             b = _body(event)
             return _resp(200, resolve(b["id"], b.get("action", "accept"), b.get("patch") or {}, "Owner"))
         if method == "POST" and path == "/api/reminders/approve":
-            keys = _body(event).get("keys") or []
-            for k in keys[:50]:
-                store.mark_reminder(str(k), "Owner")
-            store.add_event("reminders_approved", {"by": "Owner", "count": len(keys)})
-            return _resp(200, {"approved": len(keys), "whatsapp": "pending setup"})
+            keys = [str(k) for k in (_body(event).get("keys") or [])][:50]
+            sent = bot.send_reminders(approved_by="Owner (dashboard)", keys=keys)
+            return _resp(200, {"approved": len(keys), "sent": sent if wa.configured() else None})
         return _resp(404, {"error": "not found"})
     except (KeyError, ValueError) as ex:
         return _resp(400, {"error": str(ex)[:200]})
