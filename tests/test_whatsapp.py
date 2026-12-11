@@ -196,7 +196,13 @@ class Telegram(unittest.TestCase):
         self.assertEqual((names, cq), ({"42": "Bilal"}, None))
         m, _, cq = tg.to_message({"update_id": 8, "callback_query": {"id": "c1", "from": {"id": 42}, "data": "remind:approve"}})
         self.assertEqual((m["interactive"]["button_reply"]["id"], cq), ("remind:approve", "c1"))
-        m, _, _ = tg.to_message({"update_id": 9, "message": {"chat": {"type": "group"}, "from": {"id": 1}, "text": "hi"}})
+        m, _, _ = tg.to_message({"update_id": 9, "message": {"chat": {"type": "group", "id": -4012345678},
+                                                             "from": {"id": 42}, "text": "/start@Pakka_Hisaab_bot"}})
+        self.assertEqual((m["from"], m["human"], m["text"]["body"]), ("770004012345678", "42", "/start"))
+        self.assertTrue(tg.is_group(m["from"]))
+        self.assertEqual(tg._chat(m["from"]), -4012345678)
+        self.assertEqual(tg._chat("42"), 42)
+        m, _, _ = tg.to_message({"update_id": 10, "message": {"chat": {"type": "channel", "id": -1}, "text": "x"}})
         self.assertIsNone(m)
 
 

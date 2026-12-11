@@ -133,6 +133,49 @@ def _staff_welcome(name: str, spin: str | None) -> str:
 
 
 ROLE_BUTTONS = [("role:owner", "Main owner hoon"), ("role:staff", "Main staff hoon")]
+SEAT_BUTTONS = [("seat:owner", "Owner"), ("seat:staff", "Staff"), ("seat:buyer", "Buyer")]
+_ROLE_NAME = {"owner": "Owner", "staff": "Staff", "buyer": "Buyer"}
+
+
+def _choose_seat(chat: str, human: str, role: str, name: str) -> None:
+    """One person, several chats with Ayesha (private chat + groups), at most ONE chat per role, all tied to
+    the business this person owns. Lets one phone show owner, staff and buyer side by side."""
+    if role not in _ROLE_NAME or store.tg_user(chat):
+        return
+    mine = store.seats(human)
+    priv = store.tg_user(human)  # their private chat with the bot, if any
+    if priv and priv.get("role") in _ROLE_NAME:
+        mine.setdefault(priv["role"], human)
+    if role in mine and mine[role] != chat:
+        where = "aap ki private chat" if mine[role] == human else "aap ki doosri group chat"
+        _safe_send(T.send_buttons, chat, f"{_ROLE_NAME[role]} ki chat pehle se hai ({where}). Har role ki sirf ek "
+                                         f"chat ho sakti hai. Is chat ke liye koi aur role chunein:",
+                   [b for b in SEAT_BUTTONS if b[0].split(":")[1] not in mine])
+        return
+    biz = (priv or {}).get("owner_of") or ((priv or {}).get("biz") if (priv or {}).get("role") == "owner" else None)
+    if not biz and "owner" in mine:
+        biz = (store.tg_user(mine["owner"]) or {}).get("biz")
+    if role == "owner" and not biz:
+        biz, pin, spin, _inv = store.create_business(chat, f"{_first(name) or 'My'}'s business")
+        store.set_seat(human, "owner", chat)
+        _use_business(biz)
+        _safe_send(T.send_text, chat, _owner_welcome(name, pin, spin, biz))
+        return
+    if not biz:
+        _safe_send(T.send_text, chat, "Pehle Owner ki chat banayein (mujhe private message karein ya kisi group mein "
+                                      "Owner chunein). Phir yahan Staff ya Buyer chunein.")
+        return
+    store.tg_set_role(chat, biz, role, name or _ROLE_NAME[role], owner_of=biz)
+    store.set_seat(human, role, chat)
+    _use_business(biz)
+    store.add_event("phone_joined", {"by": f"{name or 'Someone'} ({role}, demo chat)", "role": role})
+    if role == "owner":
+        _safe_send(T.send_text, chat, _owner_welcome(name, store.get_pin(biz, "owner"), store.get_pin(biz, "staff"), biz))
+    elif role == "staff":
+        _safe_send(T.send_text, chat, "Ye STAFF chat hai. " + _staff_welcome(name, store.get_pin(biz, "staff")))
+    else:
+        _safe_send(T.send_text, chat, f"Ye BUYER chat hai: {_CTX['shop']} ke payment reminders yahan aayenge, aur "
+                                      "sirf owner ki approval ke baad. (Ayesha, AI assistant)")
 
 
 def _choose_role(sender: str, choice: str, name: str) -> None:
@@ -340,6 +383,15 @@ def handle_message(m: dict, names: dict, url: str, process_photo, resolve) -> No
         bid0 = ((m.get("interactive") or {}).get("button_reply") or {}).get("id", "")
         if bid0.startswith("role:") and store.claim_message(str(m.get("id"))):
             _choose_role(sender, bid0.split(":", 1)[1], names.get(sender) or "")
+        elif bid0.startswith("seat:") and store.claim_message(str(m.get("id"))):
+            _choose_seat(sender, wa.digits(m.get("human")), bid0.split(":", 1)[1], names.get(sender) or "")
+        return
+    if TG and tg.is_group(sender) and not store.tg_user(sender):  # a new group chat: which role is it for?
+        if store.claim_message(str(m.get("id"))):
+            _safe_send(T.send_buttons, sender, "Assalam o Alaikum! Main Ayesha hoon, khata assistant (AI).\n"
+                                               "Ye chat kis ke liye hai?", SEAT_BUTTONS)
+        return
+    if m.get("type") == "joined":
         return
     who = role(sender)
     if who is None:

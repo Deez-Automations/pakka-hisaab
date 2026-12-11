@@ -35,6 +35,22 @@ def configured() -> bool:
     return bool(TOKEN and WEBHOOK_SECRET)
 
 
+def chat_key(chat_id: int) -> str:
+    """Digits-only key for a chat. Private chats: the user id. Groups (negative ids): '77' + 13 digits, which can
+    never collide with a user id, so the rest of the code can keep treating senders as digit strings."""
+    return str(chat_id) if chat_id > 0 else "77" + str(-chat_id).zfill(13)
+
+
+def _chat(to: str) -> int:
+    d = digits(to)
+    return -int(d[2:]) if len(d) == 15 and d.startswith("77") else int(d)
+
+
+def is_group(key: str) -> bool:
+    d = digits(key)
+    return len(d) == 15 and d.startswith("77")
+
+
 def valid_secret(header: str | None, secret: str | None = None) -> bool:
     secret = WEBHOOK_SECRET if secret is None else secret
     return bool(secret and header) and hmac.compare_digest(header.encode(), secret.encode())
@@ -72,17 +88,27 @@ def to_message(update: dict) -> tuple[dict | None, dict, str | None]:
     """Telegram update -> (message in the shape bot.py handles, {id: name}, callback_query_id)."""
     if update.get("callback_query"):
         cq = update["callback_query"]
-        uid = digits(str((cq.get("from") or {}).get("id", "")))
-        m = {"from": uid, "id": f"tg-{update.get('update_id')}", "type": "interactive",
+        human = digits(str((cq.get("from") or {}).get("id", "")))
+        chat = ((cq.get("message") or {}).get("chat") or {}).get("id")
+        uid = chat_key(int(chat)) if chat else human
+        m = {"from": uid, "human": human, "id": f"tg-{update.get('update_id')}", "type": "interactive",
              "interactive": {"button_reply": {"id": str(cq.get("data", ""))}},
              "tg_msg_id": int(((cq.get("message") or {}).get("message_id")) or 0)}
         return m, {uid: (cq.get("from") or {}).get("first_name", "")[:40]}, cq.get("id")
     msg = update.get("message")
-    if not msg or (msg.get("chat") or {}).get("type") != "private":
-        return None, {}, None  # only private chats; groups/channels ignored
+    ctype = (msg or {}).get("chat", {}).get("type")
+    if not msg or ctype not in ("private", "group", "supergroup"):
+        return None, {}, None  # channels ignored
     frm = msg.get("from") or {}
-    uid = digits(str(frm.get("id", "")))
-    m: dict = {"from": uid, "id": f"tg-{update.get('update_id')}", "tg_msg_id": int(msg.get("message_id") or 0)}
+    if frm.get("is_bot"):
+        return None, {}, None
+    human = digits(str(frm.get("id", "")))
+    uid = human if ctype == "private" else chat_key(int(msg["chat"]["id"]))
+    m: dict = {"from": uid, "human": human, "id": f"tg-{update.get('update_id')}",
+               "tg_msg_id": int(msg.get("message_id") or 0)}
+    if ctype != "private" and (msg.get("new_chat_members") or msg.get("group_chat_created")):
+        m["type"] = "joined"
+        return m, {uid: (frm.get("first_name") or "")[:40]}, None
     doc = msg.get("document") or {}
     if msg.get("photo"):
         best = max(msg["photo"], key=lambda p: p.get("file_size") or p.get("width", 0) * p.get("height", 0))
@@ -93,7 +119,10 @@ def to_message(update: dict) -> tuple[dict | None, dict, str | None]:
         a = msg.get("voice") or msg.get("audio")
         m["type"], m["audio"] = "audio", {"id": a.get("file_id", ""), "duration": int(a.get("duration") or 0)}
     elif "text" in msg:
-        m["type"], m["text"] = "text", {"body": msg["text"]}
+        body = msg["text"]
+        if body.startswith("/") and "@" in body.split()[0]:  # "/start@Pakka_Hisaab_bot" in groups
+            body = body.split()[0].split("@")[0] + body[len(body.split()[0]):]
+        m["type"], m["text"] = "text", {"body": body}
     else:
         m["type"] = "other"
     name = " ".join(x for x in (frm.get("first_name"), frm.get("last_name")) if x)[:40]
@@ -130,7 +159,7 @@ def send_voice(to: str, mp3: bytes, caption: str = "", buttons: list[tuple[str, 
     """Voice note (MP3) with the same words as a caption, optionally with buttons. Multipart upload."""
     import uuid
     b = "----pakka" + uuid.uuid4().hex
-    fields = {"chat_id": str(int(digits(to))), "caption": caption[:1000]}
+    fields = {"chat_id": str(_chat(to)), "caption": caption[:1000]}
     if buttons:
         fields["reply_markup"] = json.dumps({"inline_keyboard": [[{"text": t, "callback_data": i[:64]}]
                                                                  for i, t in buttons[:3]]})
@@ -155,7 +184,7 @@ def send_voice(to: str, mp3: bytes, caption: str = "", buttons: list[tuple[str, 
 def send_action(to: str, action: str = "typing") -> None:
     """'typing' / 'record_voice' indicator while Ayesha works; never blocks the reply."""
     try:
-        _call("sendChatAction", {"chat_id": int(digits(to)), "action": action}, timeout=5)
+        _call("sendChatAction", {"chat_id": _chat(to), "action": action}, timeout=5)
     except WhatsAppError:
         pass
 
@@ -179,20 +208,20 @@ def download_media(file_id: str) -> tuple[bytes, str]:
 
 
 def send_text(to: str, text: str) -> dict:
-    return _call("sendMessage", {"chat_id": int(digits(to)), "text": text[:4000],
+    return _call("sendMessage", {"chat_id": _chat(to), "text": text[:4000],
                                  "link_preview_options": {"is_disabled": True}})
 
 
 def send_buttons(to: str, text: str, buttons: list[tuple[str, str]]) -> dict:
     kb = [[{"text": title, "callback_data": bid[:64]}] for bid, title in buttons[:3]]
-    return _call("sendMessage", {"chat_id": int(digits(to)), "text": text[:4000],
+    return _call("sendMessage", {"chat_id": _chat(to), "text": text[:4000],
                                  "reply_markup": {"inline_keyboard": kb}, "link_preview_options": {"is_disabled": True}})
 
 
 def clear_messages(to: str, upto_id: int, back: int = 400) -> None:
     """Delete this private chat's recent messages, both sides (Telegram allows it for messages under 48 hours
     old). Message ids in a private chat are sequential, so a range covers everything; missing ids are skipped."""
-    chat = int(digits(to))
+    chat = _chat(to)
     ids = list(range(max(1, upto_id - back), upto_id + 1))
     for i in range(0, len(ids), 100):
         try:

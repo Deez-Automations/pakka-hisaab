@@ -245,6 +245,18 @@ def new_pin(biz: str, role: str = "owner") -> str:  # kept for callers: same as 
     return get_pin(biz, role)
 
 
+def seats(human: str) -> dict:
+    """{role: chat key} for one person's chats with the bot (one chat per role)."""
+    it = _table.get_item(Key={"pk": GPK, "sk": f"SEATS#{human}"}).get("Item")
+    return json.loads(it["data"]) if it else {}
+
+
+def set_seat(human: str, role: str, key: str) -> None:
+    s = seats(human)
+    s[role] = key
+    _table.put_item(Item={"pk": GPK, "sk": f"SEATS#{human}", "data": json.dumps(s)})
+
+
 def set_last_message(uid: str, text: str) -> None:
     _table.put_item(Item={"pk": GPK, "sk": f"LAST#{uid}", "text": text[:3000], "at": now_iso()})
 
