@@ -106,6 +106,9 @@ def to_message(update: dict) -> tuple[dict | None, dict, str | None]:
     uid = human if ctype == "private" else chat_key(int(msg["chat"]["id"]))
     m: dict = {"from": uid, "human": human, "id": f"tg-{update.get('update_id')}",
                "tg_msg_id": int(msg.get("message_id") or 0)}
+    if msg.get("migrate_to_chat_id"):  # group upgraded to supergroup: same chat, new id
+        m["type"], m["moved_to"] = "migrated", chat_key(int(msg["migrate_to_chat_id"]))
+        return m, {}, None
     if ctype != "private" and (msg.get("new_chat_members") or msg.get("group_chat_created")):
         m["type"] = "joined"
         return m, {uid: (frm.get("first_name") or "")[:40]}, None

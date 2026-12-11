@@ -138,6 +138,8 @@ _ROLE_NAME = {"owner": "Owner", "staff": "Staff", "buyer": "Buyer"}
 
 
 def _choose_seat(chat: str, human: str, role: str, name: str) -> None:
+    take = role.startswith("take:")
+    role = role.split(":")[-1]
     """One person, several chats with Ayesha (private chat + groups), at most ONE chat per role, all tied to
     the business this person owns. Lets one phone show owner, staff and buyer side by side."""
     if role not in _ROLE_NAME or store.tg_user(chat):
@@ -146,12 +148,23 @@ def _choose_seat(chat: str, human: str, role: str, name: str) -> None:
     priv = store.tg_user(human)  # their private chat with the bot, if any
     if priv and priv.get("role") in _ROLE_NAME:
         mine.setdefault(priv["role"], human)
-    if role in mine and mine[role] != chat:
+    if role in mine and mine[role] != chat and not take:
         where = "aap ki private chat" if mine[role] == human else "aap ki doosri group chat"
         _safe_send(T.send_buttons, chat, f"{_ROLE_NAME[role]} ki chat pehle se hai ({where}). Har role ki sirf ek "
-                                         f"chat ho sakti hai. Is chat ke liye koi aur role chunein:",
-                   [b for b in SEAT_BUTTONS if b[0].split(":")[1] not in mine])
+                                         f"chat ho sakti hai. {_ROLE_NAME[role]} ko is chat mein le aaun?",
+                   [(f"seat:take:{role}", f"Haan, yahan {_ROLE_NAME[role]}")] +
+                   [b for b in SEAT_BUTTONS if b[0].split(":")[1] not in mine][:2])
         return
+    if role in mine and mine[role] != chat and take:  # move the role: the old chat loses it
+        old = mine.pop(role)
+        moved_biz = (store.tg_user(old) or {}).get("biz")
+        store.unregister(old)
+        if old == human:
+            priv = None
+        if role == "owner" and moved_biz:  # the same business moves with the owner role
+            priv = {"role": "owner", "biz": moved_biz, "owner_of": moved_biz}
+        _safe_send(T.send_text, old, f"{_ROLE_NAME[role]} ka kaam ab doosri chat mein hota hai. Yahan dobara shuru "
+                                     "karne ke liye /start bhejein.")
     biz = (priv or {}).get("owner_of") or ((priv or {}).get("biz") if (priv or {}).get("role") == "owner" else None)
     if not biz and "owner" in mine:
         biz = (store.tg_user(mine["owner"]) or {}).get("biz")
@@ -225,6 +238,13 @@ def _tg_join(sender: str, code: str, name: str) -> None:
     elif (inv := store.invite(code)):
         biz, r = inv["biz"], inv["role"]
     else:
+        biz = r = None
+    if rec and r and (rec.get("role") != r or rec.get("biz") != biz):
+        _safe_send(T.send_text, sender, f"Ye chat pehle se {_ROLE_NAME.get(rec.get('role'), rec.get('role'))} ki hai, "
+                                        "is liye link se iska role nahi badla. Doosra role chahiye to ek naya Telegram "
+                                        "group banayein, us mein mujhe add karein aur wahan role chunein.")
+        return
+    if not r:
         store.record_auth_fail(lock)
         _safe_send(T.send_text, sender, "Ye join link sahi nahi hai. Apne owner se naya link maang lein, "
                                         "ya /start bhej kar apna khata kholein.")
@@ -393,11 +413,22 @@ def handle_message(m: dict, names: dict, url: str, process_photo, resolve) -> No
         return
     if m.get("type") == "joined":
         return
+    if m.get("type") == "migrated":
+        store.move_chat(sender, m["moved_to"])
+        h = wa.digits(m.get("human"))
+        st = store.seats(h)
+        for r, k in list(st.items()):
+            if k == sender:
+                store.set_seat(h, r, m["moved_to"])
+        return
     who = role(sender)
     if who is None:
         if TG and store.tg_user(sender) and store.claim_message(str(m.get("id"))):  # a joined buyer
-            _safe_send(T.send_text, sender, f"Hi! I'm Ayesha (an AI assistant). Payment reminders from "
-                                            f"{_CTX['shop']} come here; for anything else, please contact the shop.")
+            if m.get("type") == "text":
+                _understand(sender, "buyer", "Buyer", ((m.get("text") or {}).get("body") or "").strip(), False)
+            else:
+                _safe_send(T.send_text, sender, f"Ji, main Ayesha hoon (AI). {_CTX['shop']} ke payment reminders yahan "
+                                                "aate hain. Kisi aur kaam ke liye dukaan se rabta karein.")
         elif TG and not store.tg_user(sender) and store.claim_message(str(m.get("id"))):
             _safe_send(T.send_text, sender, "Hi, I'm Ayesha, a khata assistant. Send /start to open your own "
                                             "khata, or use the join link your shop owner sent you.")

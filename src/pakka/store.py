@@ -245,6 +245,18 @@ def new_pin(biz: str, role: str = "owner") -> str:  # kept for callers: same as 
     return get_pin(biz, role)
 
 
+def unregister(key: str) -> None:
+    _table.delete_item(Key={"pk": GPK, "sk": f"TGUSER#{key}"})
+
+
+def move_chat(old: str, new: str) -> None:
+    """Telegram upgraded a group (new chat id): carry its role over."""
+    it = tg_user(old)
+    if it:
+        _table.put_item(Item={**it, "sk": f"TGUSER#{new}"})
+        unregister(old)
+
+
 def seats(human: str) -> dict:
     """{role: chat key} for one person's chats with the bot (one chat per role)."""
     it = _table.get_item(Key={"pk": GPK, "sk": f"SEATS#{human}"}).get("Item")

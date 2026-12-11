@@ -98,6 +98,7 @@ ACTIONS = {
     "owner": ["none", "record_entry", "fix_entry", "confirm_pending", "cancel_pending", "today", "reminders",
               "dashboard_link", "switch_to_staff", "show_pin", "change_pin",
               "invite_links", "ask_new_photo", "clear_chat", "delete_everything", "help"],
+    "buyer": ["none", "clear_chat", "help"],
     "staff": ["none", "record_entry", "fix_entry", "confirm_pending", "cancel_pending", "switch_to_owner",
               "dashboard_link", "show_pin", "clear_chat", "help"],
 }
@@ -162,6 +163,10 @@ def _facts(role: str, name: str, shop: str, pending: dict | None) -> dict:
     es = store.entries()
     f["known_parties"] = sorted({e.get("party_key") for e in es if e.get("party_key")})[:60]
     f["items_sold"] = list(ledger.CATALOG)
+    if role == "buyer":  # a buyer sees nothing of the khata here
+        return {"talking_to": f"{name or 'someone'} (buyer of {shop})", "business": shop,
+                "note": "Buyers only receive payment reminders here, after the owner approves them. They cannot see "
+                        "the khata; for their balance or anything else they should contact the shop."}
     if role != "owner":  # staff: only the entries this phone added, for corrections
         uid = name_uid[0]
         mine = [e for e in sorted(es, key=lambda e: e["created_at"], reverse=True) if e.get("sender_wa") == uid][:8]
