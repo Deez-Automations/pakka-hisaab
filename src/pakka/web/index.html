@@ -222,10 +222,16 @@ $$("nav.tabs button").forEach(b=>b.addEventListener("click",()=>go(b.dataset.tab
 
 function render(){
   if(!S)return;
+  if(S.role==="staff"){  // staff PIN: records only
+    $$("nav.tabs button").forEach(x=>x.style.display=x.dataset.tab==="khata"?"":"none");
+    if(TAB!=="khata")TAB="khata";
+    $("#shopName").textContent=(S.shop||"")+" (staff view: records only)";
+  }
   const n=S.summary.needs_check,b=$("#checkBadge");b.textContent=n;b.classList.toggle("on",n>0);b.setAttribute("aria-label",n+" to check");
   $$("nav.tabs button").forEach(x=>{if(x.dataset.tab===TAB)x.setAttribute("aria-current","page");else x.removeAttribute("aria-current")});
   ({today:vToday,check:vCheck,khata:vKhata,buyers:vBuyers,stock:vStock}[TAB]||vToday)();
   $$("[data-zoom]").forEach(i=>i.addEventListener("click",()=>{$("#zoom img").src=i.dataset.zoom;$("#zoom").classList.add("on")}));
+  if(S.role==="staff")$$("[data-csv]").forEach(x=>x.remove());
   $$("[data-csv]").forEach(x=>x.addEventListener("click",csv));
   $$("[data-go]").forEach(x=>x.addEventListener("click",()=>go(x.dataset.go)));
 }

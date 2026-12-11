@@ -107,10 +107,61 @@ def _invite_text(biz: str) -> str:
             f"Buyer join link (gets payment reminders, only after you approve):\n{_link(inv.get('buyer', ''))}")
 
 
+def _first(name: str) -> str:
+    return (name or "").split()[0][:20] if name else ""
+
+
+def _owner_welcome(name: str, pin: str, spin: str, biz: str) -> str:
+    inv = (store.business(biz) or {}).get("invites") or {}
+    staff = _link(inv.get("staff", "")) if biz != DEMO_BIZ else _link(tg.JOIN.get("staff", ""))
+    return (f"Assalam o Alaikum {_first(name)}! Main Ayesha hoon, aapki khata assistant (AI). Aapka private khata "
+            f"tayyar hai, sirf aap aur aap ke bulaye hue log ise dekh sakte hain.\n\n"
+            f"Dashboard: {dash_url()}\n"
+            f"Owner PIN: {pin}  (sab kuch: hisaab, udhaar, reminders)\n"
+            f"Staff PIN: {spin}  (staff sirf records dekh sakte hain)\n\n"
+            f"Aap ke salesmen hain to unhein ye link bhej dein, unki parchiyan seedha aap ke khate mein aayengi:\n"
+            f"{staff}\n\n"
+            f"Shuru karne ke liye ek parchi ki photo bhejein, ya bas bata dein kya becha. Main samajh loongi.")
+
+
+def _staff_welcome(name: str, spin: str | None) -> str:
+    pin = (f"Staff PIN: {spin}" if spin else "Staff PIN apne owner se le lein.")
+    return (f"Assalam o Alaikum {_first(name)}! Main Ayesha hoon, {_CTX['shop']} ki khata assistant (AI).\n\n"
+            f"Parchi ki photo bhejein, ya bas bata dein kya becha ya kitni payment aayi. Main khate mein daal "
+            f"doongi aur owner ko bata doongi. Aap sirf apni daali hui entries theek kar sakte hain.\n\n"
+            f"Dashboard (sirf records): {dash_url()}\n{pin}")
+
+
+ROLE_BUTTONS = [("role:owner", "Main owner hoon"), ("role:staff", "Main staff hoon")]
+
+
+def _choose_role(sender: str, choice: str, name: str) -> None:
+    if store.tg_user(sender):
+        return
+    if choice == "owner":
+        if not store.rate_ok("newbiz", LIMIT_NEW_BIZ):
+            _safe_send(T.send_text, sender, "Maaf kijiye, aaj demo bhar gaya hai. Kal dobara koshish karein.")
+            return
+        biz, pin, spin, _inv = store.create_business(sender, f"{_first(name) or 'My'}'s business")
+        _use_business(biz)
+        store.add_event("business_created", {"by": f"{name or 'Owner'} (owner)"})
+        _safe_send(T.send_text, sender, _owner_welcome(name, pin, spin, biz))
+    elif choice == "staff":
+        _safe_send(T.send_buttons, sender, "Staff ke tor par judne ke liye apne owner se staff link le lein, us link "
+                                           "ko kholte hi aap unke khate se jud jayenge.\nSirf dekhna hai kaise kaam "
+                                           "karta hai?", [("role:demostaff", "Demo staff ban kar dekhein")])
+    elif choice == "demostaff":
+        store.tg_set_role(sender, DEMO_BIZ, "staff", name or "Staff")
+        _use_business(DEMO_BIZ)
+        spin = store.new_pin(DEMO_BIZ, "staff")
+        store.add_event("phone_joined", {"by": f"{name or 'Someone'} (staff)", "role": "staff"})
+        _safe_send(T.send_text, sender, _staff_welcome(name, spin))
+
+
 def _tg_join(sender: str, code: str, name: str) -> None:
     lock = "tg" + sender
     if store.auth_locked(lock):
-        _safe_send(T.send_text, sender, "Too many wrong join codes. Please try again in 15 minutes.")
+        _safe_send(T.send_text, sender, "Bohat ghalat join codes aaye. 15 minute baad dobara koshish karein.")
         return
     rec = store.tg_user(sender)
     if not code:
@@ -120,21 +171,11 @@ def _tg_join(sender: str, code: str, name: str) -> None:
             msg = (HELP_OWNER if r == "owner" else HELP_STAFF if r == "staff" else
                    "Hi again. Payment reminders from {shop} come here, only after the owner approves them.")
             _safe_send(T.send_text, sender, msg.format(shop=_CTX["shop"], url=dash_url()) +
-                       ("\nForgot your PIN? Just ask me for a new one." if r == "owner" else ""))
+                       ("\nPIN bhool gaye? Bas naya PIN maang lein." if r == "owner" else ""))
             return
-        if not store.rate_ok("newbiz", LIMIT_NEW_BIZ):
-            _safe_send(T.send_text, sender, "Sorry, the demo is full for today. Please try again tomorrow.")
-            return
-        shop = f"{(name or 'My').split()[0][:20]}'s business"
-        biz, pin, inv = store.create_business(sender, shop)
-        _use_business(biz)
-        store.add_event("business_created", {"by": f"{name or 'Owner'} (owner)"})
-        _safe_send(T.send_text, sender,
-                   f"Welcome! I'm Ayesha, your khata assistant (an AI assistant). I've opened a private khata for "
-                   f"{shop}; only you and the people you invite can see it.\n\n"
-                   f"Your dashboard: {dash_url()}\nYour PIN: {pin}\n"
-                   f"Keep the PIN private. Ask me any time for a new one.\n\n"
-                   f"Send me a photo of a parchi to try it, or ask me anything.\n\n" + _invite_text(biz))
+        _safe_send(T.send_buttons, sender, "Assalam o Alaikum! Main Ayesha hoon, ek khata assistant (AI). Parchi ki "
+                                           "photo ya aap ki baat se main pakka hisaab rakhti hoon.\n\n"
+                                           "Pehle ye batayein, aap kaun hain?", ROLE_BUTTONS)
         return
     if (j := tg.join_role(code)):
         biz, r = DEMO_BIZ, j
@@ -142,18 +183,66 @@ def _tg_join(sender: str, code: str, name: str) -> None:
         biz, r = inv["biz"], inv["role"]
     else:
         store.record_auth_fail(lock)
-        _safe_send(T.send_text, sender, "That join link isn't valid. Ask the shop owner for a new one, "
-                                        "or send /start to open your own khata.")
+        _safe_send(T.send_text, sender, "Ye join link sahi nahi hai. Apne owner se naya link maang lein, "
+                                        "ya /start bhej kar apna khata kholein.")
         return
-    store.tg_set_role(sender, biz, r, name or r)
+    store.tg_set_role(sender, biz, r, name or r, owner_of=(rec or {}).get("owner_of"))
     _use_business(biz)
     store.add_event("phone_joined", {"by": f"{name or 'Someone'} ({r})", "role": r})
     if r == "buyer":
-        _safe_send(T.send_text, sender, f"You're set up as a buyer of {_CTX['shop']}. Payment reminders will come "
-                                        "here, and only after the owner approves them. (Ayesha, an AI assistant)")
+        _safe_send(T.send_text, sender, f"Aap {_CTX['shop']} ke buyer ke tor par jud gaye hain. Payment reminders "
+                                        "yahan aayenge, aur sirf owner ki approval ke baad. (Ayesha, AI assistant)")
+    elif r == "staff":
+        _safe_send(T.send_text, sender, _staff_welcome(name, store.new_pin(biz, "staff") if biz == DEMO_BIZ else None))
     else:
-        _safe_send(T.send_text, sender, (HELP_OWNER if r == "owner" else HELP_STAFF).format(shop=_CTX["shop"],
-                                                                                           url=dash_url()))
+        _safe_send(T.send_text, sender, HELP_OWNER.format(shop=_CTX["shop"], url=dash_url()))
+
+
+def _alert_owner(sender: str, text: str, buttons: list[tuple[str, str]] | None = None) -> None:
+    """Tell the owner. On a one-phone demo (owner switched to staff mode) the alert shows in this chat, labelled."""
+    o = owner()
+    if o and o != sender:
+        _safe_send(T.send_buttons, o, text, buttons) if buttons else _safe_send(T.send_text, o, text)
+    elif (store.tg_user(sender) or {}).get("owner_of") == store.BIZ:
+        _safe_send(T.send_text, sender, "Owner ko ye alert gaya:\n" + text)
+
+
+def _switch(sender: str, who: str, to: str) -> None:
+    rec = store.tg_user(sender) or {}
+    if to == "staff" and who == "owner":
+        store.tg_set_role(sender, store.BIZ, "staff", rec.get("name", ""), owner_of=rec.get("owner_of") or store.BIZ)
+        store.clear_pending(sender)
+        _safe_send(T.send_text, sender, "Ab aap STAFF mode mein hain (demo). Parchi bhejein ya entry batayein; owner ko "
+                                        "alert jayega. Wapas aane ke liye kahein: owner mode.")
+    elif to == "owner" and rec.get("owner_of") == store.BIZ:
+        store.tg_set_role(sender, store.BIZ, "owner", rec.get("name", ""), owner_of=store.BIZ)
+        store.clear_pending(sender)
+        _safe_send(T.send_text, sender, "Wapas OWNER mode mein. Sab hisaab, alerts aur reminders aap ke paas.")
+    else:
+        _safe_send(T.send_text, sender, "Ye sirf is khate ke owner kar sakte hain.")
+
+
+def _detailed(to: str, text: str) -> None:
+    """Long answers end with an offer to explain them by voice."""
+    if len(text) > 220 or text.count("\n") >= 3:
+        store.set_last_message(to, text)
+        _safe_send(T.send_buttons, to, text + "\n\nVoice message mein bataun?", [("voice:explain", "Haan, sunao")])
+    else:
+        _safe_send(T.send_text, to, text)
+
+
+def _explain_by_voice(to: str) -> None:
+    text = store.last_message(to)
+    if not text:
+        _safe_send(T.send_text, to, "Kaunsa message? Dobara pooch lein, main voice mein bata doongi.")
+        return
+    tg.send_action(to, "record_voice")
+    try:
+        said = assistant.explain(text)
+        T.send_voice(to, voice.speak(said), "")
+    except Exception as ex:
+        store.add_event("voice_reply_failed", {"by": "system", "error": str(ex)[:300]})
+        _safe_send(T.send_text, to, "Abhi voice nahi bana saki, thori der baad koshish karein.")
 
 
 def kind_from_caption(caption: str | None) -> str:
@@ -246,6 +335,11 @@ def handle_message(m: dict, names: dict, url: str, process_photo, resolve) -> No
             if store.claim_message(str(m.get("id"))):
                 _tg_join(sender, body[6:].strip(), names.get(sender) or "")
             return
+    if TG and m.get("type") == "interactive" and not store.tg_user(sender):
+        bid0 = ((m.get("interactive") or {}).get("button_reply") or {}).get("id", "")
+        if bid0.startswith("role:") and store.claim_message(str(m.get("id"))):
+            _choose_role(sender, bid0.split(":", 1)[1], names.get(sender) or "")
+        return
     who = role(sender)
     if who is None:
         if TG and store.tg_user(sender) and store.claim_message(str(m.get("id"))):  # a joined buyer
@@ -277,9 +371,14 @@ def handle_message(m: dict, names: dict, url: str, process_photo, resolve) -> No
             _safe_send(T.send_text, sender, "I could not read this parchi clearly. " + RETAKE_TIPS)
             return
         _safe_send(T.send_text, sender, receipt(e))
-        if e["status"] == "needs_check" and owner() and who != "owner":
+        if who != "owner" and e["status"] != "needs_check":
+            _alert_owner(sender, f"{label.split(' (')[0]} ne parchi bheji (maths "
+                         f"{'sahi' if e['verdict'] == 'VERIFIED' else 'check nahi ho saka'}):\n"
+                         + _card(e.get("fields") or {}, e.get("party_key") or "", e.get("kind", "sale"),
+                                 ledger.entry_udhaar(e), e.get("due_date")))
+        if e["status"] == "needs_check" and who != "owner":
             f = e.get("fields") or {}
-            _safe_send(T.send_buttons, owner(),
+            _alert_owner(sender,
                        f"Check needed: {e.get('party_key') or 'a parchi'} from {label}, total {rs(f.get('total'))}.\n"
                        f"{_problem_lines(e)}\nReply with the right number and I'll fix it, or ask {label.split(' (')[0]} "
                        f"for a clearer photo. Dashboard: {dash_url()}#check",
@@ -289,7 +388,7 @@ def handle_message(m: dict, names: dict, url: str, process_photo, resolve) -> No
     bid = ""
     if mtype == "interactive":
         bid = ((m.get("interactive") or {}).get("button_reply") or {}).get("id", "")
-        if who != "owner" and not bid.startswith("entry:"):
+        if who != "owner" and not bid.startswith(("entry:", "voice:")):
             bid = ""
     elif mtype == "text" and who == "owner" and not TG:  # typed replies stand in for buttons (WhatsApp sandboxes)
         typed = ((m.get("text") or {}).get("body") or "").strip().lower().strip(".!'\"")
@@ -300,8 +399,10 @@ def handle_message(m: dict, names: dict, url: str, process_photo, resolve) -> No
                              key=lambda e: e["created_at"], reverse=True)
             bid = f"retake:{flagged[0]['id']}" if flagged else "retake:none"
     if bid:
-        if bid == "entry:save":
-            _save_pending(sender, label, False)
+        if bid == "voice:explain":
+            _explain_by_voice(sender)
+        elif bid == "entry:save":
+            _save_pending(sender, label, False, who=who)
         elif bid == "entry:cancel":
             store.clear_pending(sender)
             _safe_send(T.send_text, sender, "Theek hai, entry cancel kar di. Kuch save nahi hua.")
@@ -403,7 +504,7 @@ def _understand(sender: str, who: str, label: str, text: str, spoken: bool) -> N
         return
     action, heard = res["action"], (res["heard"] if spoken else "")
     if action == "fix_entry":
-        built = _build_fix(res.get("fix") or {})
+        built = _build_fix(res.get("fix") or {}, who, sender)
         if isinstance(built, str):
             _say(sender, built, spoken, heard=heard)
             return
@@ -420,7 +521,7 @@ def _understand(sender: str, who: str, label: str, text: str, spoken: bool) -> N
              speech=built["spoken"])
     elif action == "confirm_pending":
         if pending and _is_plain_yes(heard or text):
-            _save_pending(sender, label, spoken, heard)
+            _save_pending(sender, label, spoken, heard, who=who)
         elif pending:  # not a clear yes: never save on a guess; show the entry again with buttons
             _say(sender, "Pehle wali entry abhi save nahi hui.\n\n" + pending.get("readback", ""), spoken,
                  [("entry:save", "Save"), ("entry:cancel", "Cancel")], heard,
@@ -431,7 +532,14 @@ def _understand(sender: str, who: str, label: str, text: str, spoken: bool) -> N
         store.clear_pending(sender)
         _say(sender, "Theek hai, entry cancel kar di. Kuch save nahi hua.", spoken, heard=heard)
     elif action == "none":
-        _say(sender, res["reply"], spoken, heard=heard)
+        if len(res["reply"]) > 220 or res["reply"].count("\n") >= 3:  # detailed: text + offer to explain by voice
+            if spoken and heard:
+                _safe_send(T.send_text, sender, f"Aap ne kaha: {heard}")
+            _detailed(sender, res["reply"])
+        else:
+            _say(sender, res["reply"], spoken, heard=heard)
+    elif action in ("switch_to_staff", "switch_to_owner"):
+        _switch(sender, who, action.rsplit("_", 1)[1])
     else:
         if spoken and heard:
             _safe_send(T.send_text, sender, f"Aap ne kaha: {heard}")
@@ -504,12 +612,17 @@ def _build_entry(en: dict) -> dict | str:
             "readback": "Ye entry save karun?\n\n" + _card(f, party, kind, udh), "spoken": spoken}
 
 
-def _build_fix(fx: dict) -> dict | str:
-    """Owner's correction -> patch for app.resolve. Code applies it to a copy and re-checks the maths first."""
+def _build_fix(fx: dict, who: str = "owner", sender: str = "") -> dict | str:
+    """A correction -> patch for app.resolve. Code applies it to a copy and re-checks the maths first.
+    Staff may only correct entries their own phone added."""
     from .checks import check_parchi
     e = store.get_entry(str(fx.get("entry_id") or ""))
     if not e:
         return "Kaunsi entry theek karni hai? Party ka naam ya bill number bata dein."
+    if who != "owner" and e.get("sender_wa") != sender:
+        return "Aap sirf apni daali hui entries theek kar sakte hain. Is entry ke liye owner se baat karein."
+    old_lines = json.loads(json.dumps((e.get("fields") or {}).get("lines") or []))
+    old_total = (e.get("fields") or {}).get("total")
     f = json.loads(json.dumps(e.get("fields") or {}))
     lines = f.get("lines") or []
     patch: dict = {}
@@ -537,13 +650,24 @@ def _build_fix(fx: dict) -> dict | str:
     after = _card(f, patch.get("party") or e.get("party_key") or "", e.get("kind", "sale"))
     verdict = ("Ab hisaab match karta hai." if v.status != "FAILED" else
                "Hisaab ab bhi match nahi karta:\n" + "\n".join(f"- {x.detail}" for x in v.failures))
-    return {"fix": True, "entry_id": e["id"], "patch": patch,
+    changes = []
+    for n, (a, b) in enumerate(zip(old_lines, lines), 1):
+        d = [f"{k} {numwords.pk_digits(_int(a.get(k)) or 0)} se {numwords.pk_digits(_int(b.get(k)) or 0)}"
+             for k in ("qty", "rate", "amount") if _int(a.get(k)) != _int(b.get(k))]
+        if d:
+            changes.append(f"line {n}: " + ", ".join(d))
+    if "total" in patch and patch["total"] != old_total:
+        changes.append(f"total {rs(old_total)} se {rs(patch['total'])}")
+    for k in ("party", "bill_no"):
+        if k in patch:
+            changes.append(f"{k} ab {patch[k]}")
+    return {"fix": True, "entry_id": e["id"], "patch": patch, "changes": changes,
             "summary": {"fixing": e.get("party_key"), "patch": patch},
             "readback": f"Pehle:\n{before}\n\nBaad mein:\n{after}\n\n{verdict}\nYe correction save karun?",
             "spoken": f"{_speak_name(e.get('party_key') or '')} wali entry. {verdict.splitlines()[0]} Save kar doon?"}
 
 
-def _save_pending(sender: str, label: str, spoken: bool, heard: str = "") -> None:
+def _save_pending(sender: str, label: str, spoken: bool, heard: str = "", who: str = "owner") -> None:
     p = store.get_pending(sender)
     if not p:
         _say(sender, "Abhi koi entry save hone ke liye ruki hui nahi hai.", spoken, heard=heard)
@@ -556,6 +680,9 @@ def _save_pending(sender: str, label: str, spoken: bool, heard: str = "") -> Non
             "Correction save ho gayi, lekin hisaab ab bhi match nahi karta. Dashboard par dekh lein."
         _say(sender, done + "\n\n" + _card(e["fields"], e.get("party_key") or "", e.get("kind", "sale")), spoken,
              heard=heard, speech=done)
+        if who != "owner":
+            _alert_owner(sender, f"{label.split(' (')[0]} ne {e.get('party_key') or ''} wali entry correct ki:\n- "
+                         + "\n- ".join(p.get("changes") or ["numbers updated"]))
         return
     e = app.book_told(p["fields"], p["kind"], label, sender, f"{CHANNEL} {'voice' if spoken else 'chat'}")
     warn = "".join(f"\nNote: {w}" for w in e.get("warnings") or [])
@@ -563,6 +690,8 @@ def _save_pending(sender: str, label: str, spoken: bool, heard: str = "") -> Non
                  e.get("due_date"))
     _say(sender, f"Saved in the khata.\n\n{card}{warn}", spoken, heard=heard,
          speech="Entry save ho gayi." + (" Ek baat note kar lein: " + e["warnings"][0] if e.get("warnings") else ""))
+    if who != "owner":
+        _alert_owner(sender, f"{label.split(' (')[0]} ne entry add ki ({'voice' if spoken else 'chat'} se):\n{card}")
 
 
 # ---------- actions (asked for in plain words; code checks the role) ----------
@@ -573,12 +702,19 @@ def _do(sender: str, who: str, action: str) -> None:
         store.clear_chat(sender)
         _safe_send(T.send_text, sender, "Done, fresh chat. I've forgotten our conversation; the khata is unchanged.")
         return
+    if action == "dashboard_link" and who != "owner":
+        _safe_send(T.send_text, sender, f"Dashboard (sirf records): {dash_url()}\nStaff PIN apne owner se le lein.")
+        return
     if who != "owner" or action == "help":
         _safe_send(T.send_text, sender, help_text)
         return
-    if action == "today":
+    if action == "new_staff_pin":
+        _safe_send(T.send_text, sender, f"Naya staff PIN: {store.new_pin(store.BIZ, 'staff')}\nPurana staff PIN ab kaam "
+                                        f"nahi karega. Staff dashboard par sirf records dikhte hain: {dash_url()}")
+        store.add_event("pin_changed", {"by": "Owner", "role": "staff"})
+    elif action == "today":
         s = ledger.summary(store.entries())
-        _safe_send(T.send_text, sender,
+        _detailed(sender,
                    f"Today so far:\nSales {rs(s['sales'])}\nCredit given {rs(s['udhaar'])}\n"
                    f"Cash received {rs(s['received'])}\nParchis {s['parchis']}\nTo check {s['needs_check']}\n{dash_url()}")
     elif action == "reminders":

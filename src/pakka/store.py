@@ -155,9 +155,12 @@ def tg_user(uid: str) -> dict | None:
     return _table.get_item(Key={"pk": GPK, "sk": f"TGUSER#{uid}"}).get("Item")
 
 
-def tg_set_role(uid: str, biz: str, role: str, name: str) -> None:
-    _table.put_item(Item={"pk": GPK, "sk": f"TGUSER#{uid}", "biz": biz, "role": role, "name": name[:40],
-                          "at": now_iso()})
+def tg_set_role(uid: str, biz: str, role: str, name: str, owner_of: str | None = None) -> None:
+    """owner_of: the business this phone OWNS (lets the owner switch to staff mode for a demo and back)."""
+    item = {"pk": GPK, "sk": f"TGUSER#{uid}", "biz": biz, "role": role, "name": name[:40], "at": now_iso()}
+    if owner_of:
+        item["owner_of"] = owner_of
+    _table.put_item(Item=item)
 
 
 def tg_role(uid: str) -> str | None:
@@ -187,31 +190,46 @@ def pin_hash(pin: str, salt: str) -> str:
     return hashlib.pbkdf2_hmac("sha256", pin.encode(), salt.encode(), 100_000).hex()
 
 
-def create_business(owner_uid: str, name: str) -> tuple[str, str, dict]:
-    """New business for a new owner: returns (biz id, 6-digit PIN, invite codes). PIN stored only hashed."""
+def create_business(owner_uid: str, name: str) -> tuple[str, str, str, dict]:
+    """New business: returns (biz id, owner PIN, staff PIN, invite codes). PINs are stored only hashed.
+    The owner PIN sees everything; the staff PIN only sees the records."""
     import secrets
     biz = "b" + secrets.token_hex(5)
-    pin = f"{secrets.randbelow(1_000_000):06d}"
-    salt = secrets.token_hex(8)
+    pin, spin = f"{secrets.randbelow(1_000_000):06d}", f"{secrets.randbelow(1_000_000):06d}"
+    while spin == pin:
+        spin = f"{secrets.randbelow(1_000_000):06d}"
+    salt, ssalt = secrets.token_hex(8), secrets.token_hex(8)
     invites = {"staff": "s" + secrets.token_hex(6), "buyer": "c" + secrets.token_hex(6)}
     _table.put_item(Item={"pk": GPK, "sk": f"BIZ#{biz}", "owner": owner_uid, "name": name[:40], "salt": salt,
-                          "pin": pin_hash(pin, salt), "invites": invites, "at": now_iso()})
+                          "pin": pin_hash(pin, salt), "staff_salt": ssalt, "staff_pin": pin_hash(spin, ssalt),
+                          "invites": invites, "at": now_iso()})
     for role, code in invites.items():
         _table.put_item(Item={"pk": GPK, "sk": f"INVITE#{code}", "biz": biz, "role": role})
-    tg_set_role(owner_uid, biz, "owner", name)
-    return biz, pin, invites
+    tg_set_role(owner_uid, biz, "owner", name, owner_of=biz)
+    return biz, pin, spin, invites
 
 
 def business(biz: str) -> dict | None:
     return _table.get_item(Key={"pk": GPK, "sk": f"BIZ#{biz}"}).get("Item")
 
 
-def new_pin(biz: str) -> str:
+def new_pin(biz: str, role: str = "owner") -> str:
+    """New 6-digit dashboard PIN for the owner (everything) or for staff (records only)."""
     import secrets
     pin, salt = f"{secrets.randbelow(1_000_000):06d}", secrets.token_hex(8)
-    _table.update_item(Key={"pk": GPK, "sk": f"BIZ#{biz}"}, UpdateExpression="SET salt = :s, pin = :p",
+    s_attr, p_attr = ("salt", "pin") if role == "owner" else ("staff_salt", "staff_pin")
+    _table.update_item(Key={"pk": GPK, "sk": f"BIZ#{biz}"}, UpdateExpression=f"SET {s_attr} = :s, {p_attr} = :p",
                        ExpressionAttributeValues={":s": salt, ":p": pin_hash(pin, salt)})
     return pin
+
+
+def set_last_message(uid: str, text: str) -> None:
+    _table.put_item(Item={"pk": GPK, "sk": f"LAST#{uid}", "text": text[:3000], "at": now_iso()})
+
+
+def last_message(uid: str) -> str:
+    it = _table.get_item(Key={"pk": GPK, "sk": f"LAST#{uid}"}).get("Item")
+    return it.get("text", "") if it else ""
 
 
 def invite(code: str) -> dict | None:
@@ -238,7 +256,8 @@ def save_chat(uid: str, turns: list[dict]) -> None:
 
 
 def clear_chat(uid: str) -> None:
-    _table.delete_item(Key={"pk": GPK, "sk": f"CHAT#{uid}"})
+    for k in (uid, f"{uid}:owner", f"{uid}:staff"):
+        _table.delete_item(Key={"pk": GPK, "sk": f"CHAT#{k}"})
 
 
 def wipe_business(biz: str) -> int:

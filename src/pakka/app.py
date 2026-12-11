@@ -51,6 +51,9 @@ def _resp(status: int, body, ctype="application/json", extra=None):
     return {"statusCode": status, "headers": h, "body": body}
 
 
+_ROLE = ["none"]  # dashboard role of the current request (set by _auth)
+
+
 def _auth(event) -> int:
     """200 ok (and switches to that business), 401 wrong PIN, 429 locked out after too many wrong PINs.
 
@@ -65,14 +68,19 @@ def _auth(event) -> int:
     if not re.fullmatch(r"[a-z0-9]{1,20}", biz):
         return 401
     b = store.business(biz)
+    role = None
     if b and b.get("pin"):  # any business whose PIN was issued by the bot (the demo one too, once asked)
-        ok = hmac.compare_digest(store.pin_hash(tok, b["salt"]), b["pin"])
+        if hmac.compare_digest(store.pin_hash(tok, b["salt"]), b["pin"]):
+            role = "owner"
     elif biz == DEMO_BIZ:  # demo PIN from deploy, until the owner asks the bot for a new one
-        ok = bool(TOKEN_SHA256) and hmac.compare_digest(hashlib.sha256(tok.encode()).hexdigest(), TOKEN_SHA256)
-    else:
-        ok = False
-    if ok:
+        if TOKEN_SHA256 and hmac.compare_digest(hashlib.sha256(tok.encode()).hexdigest(), TOKEN_SHA256):
+            role = "owner"
+    if role is None and b and b.get("staff_pin") and hmac.compare_digest(
+            store.pin_hash(tok, b["staff_salt"]), b["staff_pin"]):
+        role = "staff"
+    if role:
         bot._use_business(biz)
+        _ROLE[0] = role
         return 200
     if tok:
         store.record_auth_fail(ip)
@@ -192,8 +200,20 @@ def resolve(entry_id: str, action: str, patch: dict, by: str) -> dict:
 
 # ---------- views ----------
 
-def state() -> dict:
+def state(role: str = "owner") -> dict:
     es = store.entries()
+    if role == "staff":  # staff PIN: the records only; no totals, balances, stock, reminders or activity
+        out = []
+        for e in sorted(es, key=lambda x: x["created_at"], reverse=True)[:60]:
+            x = {k: e[k] for k in e if k not in ("original", "sender_wa")}
+            x["udhaar"] = ledger.entry_udhaar(e)
+            x["photo_url"] = store.photo_url(e["photo"]) if e.get("photo") else None
+            out.append(x)
+        return {"role": "staff", "demo": store.BIZ == DEMO_BIZ, "channel": bot.CHANNEL,
+                "shop": bot._CTX["shop"] if store.BIZ != DEMO_BIZ else "Demo Plastics, Ravi Road",
+                "now": ledger.now_pkt().isoformat(timespec="minutes"), "entries": out,
+                "summary": {"sales": 0, "udhaar": 0, "received": 0, "parchis": 0, "needs_check": 0},
+                "buyers": [], "stock": [], "reminders": [], "events": []}
     st = ledger.stock(es, store.opening_stock())
     out_entries = []
     for e in sorted(es, key=lambda x: x["created_at"], reverse=True)[:60]:
@@ -202,6 +222,7 @@ def state() -> dict:
         x["photo_url"] = store.photo_url(e["photo"]) if e.get("photo") else None
         out_entries.append(x)
     return {
+        "role": "owner",
         "demo": store.BIZ == DEMO_BIZ,
         "shop": bot._CTX["shop"] if store.BIZ != DEMO_BIZ else "Demo Plastics, Ravi Road",
         "channel": bot.CHANNEL,
@@ -281,6 +302,7 @@ def _async(job: dict) -> None:
 
 def handler(event, context):
     store.set_biz(DEMO_BIZ)  # warm containers: never carry one business into the next request
+    _ROLE[0] = "none"  # set only by a successful _auth
     bot._CTX["shop"] = bot.SHOP
     # async job (only reachable by this function invoking itself; URL events always carry requestContext.http)
     if "requestContext" not in event and event.get("pakka_job") == "wa_inbound":
@@ -367,7 +389,9 @@ def handler(event, context):
         if auth != 200:
             return _resp(401, {"error": "Wrong PIN"})
         if method == "GET" and path == "/api/state":
-            return _resp(200, state())
+            return _resp(200, state(_ROLE[0]))
+        if _ROLE[0] != "owner":  # everything below changes money or shows owner data
+            return _resp(403, {"error": "Owner only"})
         if method == "GET" and path == "/api/khata.csv":
             return _resp(200, ledger.khata_csv(store.entries()), "text/csv; charset=utf-8",
                          {"content-disposition": "attachment; filename=pakka-khata-DEMO.csv"})
