@@ -1,0 +1,174 @@
+"""Create or update every AWS resource Pakka Hisaab needs. Safe to re-run.
+
+  DynamoDB  pakka-ledger            on-demand, pk/sk, point-in-time recovery off (free plan, demo)
+  S3        pakka-evidence-<acct>   private, public access blocked, SSE-S3
+  IAM role  pakka-app-role          least privilege: this table, this bucket prefix,
+                                    two named Claude models, its own log group
+  Lambda    pakka-app               Python 3.13, Function URL (app checks the owner PIN)
+
+Usage:  python deploy/deploy.py            (needs AWS_PROFILE with the project role)
+The owner PIN is generated once and kept OUTSIDE the repo (~/.pakka/dashboard-pin.txt);
+only its SHA-256 goes to Lambda.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import secrets
+import sys
+import time
+import zipfile
+from pathlib import Path
+
+import boto3
+from botocore.exceptions import ClientError
+
+REGION = "ap-southeast-2"
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "src" / "pakka"
+TABLE, ROLE, FN = "pakka-ledger", "pakka-app-role", "pakka-app"
+PIN_FILE = Path.home() / ".pakka" / "dashboard-pin.txt"
+MODELS = ["claude-sonnet-4-6", "claude-opus-4-6"]  # matches reader.FAST_MODEL / STRONG_MODEL
+
+sess = boto3.Session(region_name=REGION)
+acct = sess.client("sts").get_caller_identity()["Account"]
+BUCKET = f"pakka-evidence-{acct}"
+ddb, s3, iam, lam, logs = (sess.client(x) for x in ("dynamodb", "s3", "iam", "lambda", "logs"))
+
+
+def table() -> str:
+    try:
+        ddb.create_table(TableName=TABLE, BillingMode="PAY_PER_REQUEST",
+                         AttributeDefinitions=[{"AttributeName": "pk", "AttributeType": "S"},
+                                               {"AttributeName": "sk", "AttributeType": "S"}],
+                         KeySchema=[{"AttributeName": "pk", "KeyType": "HASH"},
+                                    {"AttributeName": "sk", "KeyType": "RANGE"}],
+                         Tags=[{"Key": "project", "Value": "pakka-hisaab"}])
+        ddb.get_waiter("table_exists").wait(TableName=TABLE)
+        print("table created")
+    except ddb.exceptions.ResourceInUseException:
+        print("table exists")
+    return ddb.describe_table(TableName=TABLE)["Table"]["TableArn"]
+
+
+def bucket() -> None:
+    try:
+        s3.create_bucket(Bucket=BUCKET, CreateBucketConfiguration={"LocationConstraint": REGION})
+        print("bucket created")
+    except s3.exceptions.BucketAlreadyOwnedByYou:
+        print("bucket exists")
+    s3.put_public_access_block(Bucket=BUCKET, PublicAccessBlockConfiguration={
+        "BlockPublicAcls": True, "IgnorePublicAcls": True, "BlockPublicPolicy": True, "RestrictPublicBuckets": True})
+    s3.put_bucket_encryption(Bucket=BUCKET, ServerSideEncryptionConfiguration={
+        "Rules": [{"ApplyServerSideEncryptionByDefault": {"SSEAlgorithm": "AES256"}}]})
+    # Deny any non-TLS access to the evidence photos.
+    s3.put_bucket_policy(Bucket=BUCKET, Policy=json.dumps({"Version": "2012-10-17", "Statement": [{
+        "Sid": "TLSOnly", "Effect": "Deny", "Principal": "*", "Action": "s3:*",
+        "Resource": [f"arn:aws:s3:::{BUCKET}", f"arn:aws:s3:::{BUCKET}/*"],
+        "Condition": {"Bool": {"aws:SecureTransport": "false"}}}]}))
+
+
+def role(table_arn: str) -> str:
+    trust = {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Principal": {"Service": "lambda.amazonaws.com"},
+                                                     "Action": "sts:AssumeRole",
+                                                     "Condition": {"StringEquals": {"aws:SourceAccount": acct}}}]}
+    try:
+        arn = iam.create_role(RoleName=ROLE, AssumeRolePolicyDocument=json.dumps(trust),
+                              Description="Pakka Hisaab Lambda, least privilege")["Role"]["Arn"]
+        print("role created")
+        time.sleep(10)
+    except iam.exceptions.EntityAlreadyExistsException:
+        arn = iam.get_role(RoleName=ROLE)["Role"]["Arn"]
+        print("role exists")
+    profiles = [f"arn:aws:bedrock:{REGION}:{acct}:inference-profile/au.anthropic.{m}*" for m in MODELS]
+    # au.* profiles route between Sydney and Melbourne.
+    models = [f"arn:aws:bedrock:{r}::foundation-model/anthropic.{m}*" for m in MODELS
+              for r in ("ap-southeast-2", "ap-southeast-4")]
+    policy = {"Version": "2012-10-17", "Statement": [
+        {"Sid": "Ledger", "Effect": "Allow", "Action": ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query"],
+         "Resource": table_arn},
+        {"Sid": "Evidence", "Effect": "Allow", "Action": ["s3:PutObject", "s3:GetObject"],
+         "Resource": f"arn:aws:s3:::{BUCKET}/photos/*"},
+        {"Sid": "ReadParchi", "Effect": "Allow", "Action": ["bedrock:InvokeModel"], "Resource": profiles + models},
+        {"Sid": "Logs", "Effect": "Allow", "Action": ["logs:CreateLogStream", "logs:PutLogEvents"],
+         "Resource": f"arn:aws:logs:{REGION}:{acct}:log-group:/aws/lambda/{FN}:*"},
+    ]}
+    iam.put_role_policy(RoleName=ROLE, PolicyName="pakka-least-privilege", PolicyDocument=json.dumps(policy))
+    return arn
+
+
+def pin_hash() -> str:
+    if not PIN_FILE.exists():
+        PIN_FILE.parent.mkdir(parents=True, exist_ok=True)
+        alphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
+        PIN_FILE.write_text("".join(secrets.choice(alphabet) for _ in range(8)), encoding="utf-8")
+        print(f"new owner PIN written to {PIN_FILE}")
+    return hashlib.sha256(PIN_FILE.read_text(encoding="utf-8").strip().encode()).hexdigest()
+
+
+def package() -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for p in SRC.rglob("*"):
+            if p.is_file() and "__pycache__" not in p.parts:
+                z.write(p, p.relative_to(SRC.parent).as_posix())
+    return buf.getvalue()
+
+
+def function(role_arn: str) -> str:
+    env = {"Variables": {"PAKKA_TABLE": TABLE, "PAKKA_BUCKET": BUCKET, "PAKKA_BIZ": "demo",
+                         "PAKKA_TOKEN_SHA256": pin_hash()}}
+    code = package()
+    try:
+        logs.create_log_group(logGroupName=f"/aws/lambda/{FN}")
+    except logs.exceptions.ResourceAlreadyExistsException:
+        pass
+    logs.put_retention_policy(logGroupName=f"/aws/lambda/{FN}", retentionInDays=7)
+    try:
+        lam.get_function(FunctionName=FN)
+        lam.update_function_code(FunctionName=FN, ZipFile=code)
+        lam.get_waiter("function_updated_v2").wait(FunctionName=FN)
+        lam.update_function_configuration(FunctionName=FN, Environment=env, Timeout=90, MemorySize=512)
+        print("function updated")
+    except lam.exceptions.ResourceNotFoundException:
+        for attempt in range(6):
+            try:
+                lam.create_function(FunctionName=FN, Runtime="python3.13", Role=role_arn, Handler="pakka.app.handler",
+                                    Code={"ZipFile": code}, Timeout=90, MemorySize=512, Environment=env,
+                                    Architectures=["arm64"], Tags={"project": "pakka-hisaab"})
+                break
+            except lam.exceptions.InvalidParameterValueException as e:  # role not yet assumable
+                if attempt == 5:
+                    raise
+                print("waiting for role...", str(e)[:80])
+                time.sleep(8)
+        print("function created")
+    lam.get_waiter("function_active_v2").wait(FunctionName=FN)
+    lam.get_waiter("function_updated_v2").wait(FunctionName=FN)
+    try:
+        url = lam.get_function_url_config(FunctionName=FN)["FunctionUrl"]
+    except lam.exceptions.ResourceNotFoundException:
+        url = lam.create_function_url_config(FunctionName=FN, AuthType="NONE")["FunctionUrl"]
+        lam.add_permission(FunctionName=FN, StatementId="public-url", Action="lambda:InvokeFunctionUrl",
+                           Principal="*", FunctionUrlAuthType="NONE")
+        try:
+            lam.add_permission(FunctionName=FN, StatementId="public-url-invoke", Action="lambda:InvokeFunction",
+                               Principal="*", InvokedViaFunctionUrl=True)
+        except (ClientError, TypeError) as e:  # older APIs do not need/accept this
+            print("note:", str(e)[:120])
+    return url
+
+
+def main() -> int:
+    t = table()
+    bucket()
+    r = role(t)
+    url = function(r)
+    print("DASHBOARD:", url)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

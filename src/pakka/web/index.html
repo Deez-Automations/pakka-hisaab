@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1E3A8A">
+<title>Pakka Hisaab - Khata (DEMO)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Nastaliq+Urdu:wght@400;600&display=swap">
+<style>
+:root{
+  --bg:#F6F7F9; --card:#FFFFFF; --ink:#172554; --ink-2:#1E3A8A; --primary:#1E40AF; --on-primary:#fff;
+  --muted:#4B5563; --line:#E3E8F0; --rule:#EEF2F8;
+  --ok:#15803D; --ok-bg:#E8F6EE; --warn:#A15C07; --warn-bg:#FDF3E3; --bad:#B91C1C; --bad-bg:#FDECEC;
+  --udhaar:#B91C1C; --radius:12px; --shadow:0 1px 2px rgba(23,37,84,.06),0 2px 8px rgba(23,37,84,.05);
+  --s1:4px; --s2:8px; --s3:12px; --s4:16px; --s5:24px; --s6:32px;
+  --ease:cubic-bezier(.2,.7,.2,1);
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
+.num{font-variant-numeric:tabular-nums;font-feature-settings:"tnum"}
+.ur{font-family:"Noto Nastaliq Urdu",serif;line-height:2.1;direction:rtl;unicode-bidi:isolate}
+button,input,select{font:inherit;color:inherit}
+:focus-visible{outline:3px solid #93B4FF;outline-offset:2px;border-radius:6px}
+a{color:var(--primary)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+
+/* shell */
+.top{position:sticky;top:0;z-index:20;background:var(--ink);color:#fff;padding:var(--s3) var(--s4);display:flex;align-items:center;gap:var(--s3)}
+.brand{font-weight:700;letter-spacing:.2px}
+.brand small{display:block;font-weight:400;opacity:.8;font-size:13px}
+.demo{margin-left:auto;background:#FDE68A;color:#422006;font-weight:700;font-size:12px;padding:4px 8px;border-radius:999px;white-space:nowrap}
+.layout{display:block}
+main{padding:var(--s4);padding-bottom:110px;max-width:1100px;margin:0 auto}
+nav.bottom{position:fixed;bottom:0;left:0;right:0;z-index:30;background:#fff;border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(5,1fr);padding-bottom:env(safe-area-inset-bottom)}
+nav.bottom button{background:none;border:0;min-height:60px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:12px;color:var(--muted);cursor:pointer;position:relative}
+nav.bottom button[aria-current="page"]{color:var(--primary);font-weight:700}
+nav.bottom svg{width:22px;height:22px}
+.badge{position:absolute;top:6px;left:calc(50% + 6px);background:var(--bad);color:#fff;border-radius:999px;font-size:11px;min-width:18px;height:18px;padding:0 5px;display:none;align-items:center;justify-content:center;font-weight:700}
+.badge.on{display:flex}
+@media (min-width:1024px){
+  .layout{display:grid;grid-template-columns:220px 1fr}
+  nav.bottom{position:sticky;top:60px;height:calc(100vh - 60px);display:flex;flex-direction:column;border-top:0;border-right:1px solid var(--line);padding:var(--s4) var(--s2);gap:4px}
+  nav.bottom button{flex-direction:row;justify-content:flex-start;gap:var(--s3);padding:0 var(--s4);min-height:48px;border-radius:10px;font-size:15px}
+  nav.bottom button[aria-current="page"]{background:#EEF3FF}
+  .badge{position:static;margin-left:auto}
+  main{padding:var(--s5);padding-bottom:var(--s6)}
+}
+
+/* type + cards */
+h1{font-size:22px;margin:0 0 var(--s1)}
+h2{font-size:17px;margin:0 0 var(--s3)}
+.sub{color:var(--muted);font-size:14px;margin:0 0 var(--s4)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);padding:var(--s4);margin-bottom:var(--s4)}
+.grid{display:grid;gap:var(--s3)}
+.stats{grid-template-columns:repeat(2,1fr)}
+@media (min-width:768px){.stats{grid-template-columns:repeat(4,1fr)}}
+.stat{padding:var(--s4)}
+.stat .k{font-size:13px;color:var(--muted)}
+.stat .k b{display:block;color:var(--ink);font-size:14px}
+.stat .v{font-size:24px;font-weight:700;margin-top:var(--s2)}
+.stat.alert .v{color:var(--bad)}
+.stat.udh .v{color:var(--udhaar)}
+.row{display:flex;align-items:center;gap:var(--s3)}
+.spacer{flex:1}
+
+/* buttons */
+.btn{min-height:44px;padding:0 var(--s4);border-radius:10px;border:1px solid var(--line);background:#fff;cursor:pointer;font-weight:600;display:inline-flex;align-items:center;gap:var(--s2);transition:background .15s var(--ease),transform .1s}
+.btn:active{transform:scale(.98)}
+.btn.primary{background:var(--primary);border-color:var(--primary);color:var(--on-primary)}
+.btn.ok{background:var(--ok);border-color:var(--ok);color:#fff}
+.btn.ghost{background:transparent}
+.btn[disabled]{opacity:.55;cursor:not-allowed}
+.btn svg{width:18px;height:18px}
+.fab{position:fixed;right:var(--s4);bottom:84px;z-index:31;min-height:56px;border-radius:999px;padding:0 var(--s5);box-shadow:0 6px 20px rgba(30,64,175,.35)}
+@media (min-width:1024px){.fab{bottom:var(--s5)}}
+
+/* verdict pills: icon + word, never color alone */
+.pill{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:700;padding:3px 8px;border-radius:999px;white-space:nowrap}
+.pill svg{width:14px;height:14px}
+.p-ok{background:var(--ok-bg);color:var(--ok)}
+.p-warn{background:var(--warn-bg);color:var(--warn)}
+.p-bad{background:var(--bad-bg);color:var(--bad)}
+.p-info{background:#EEF3FF;color:var(--primary)}
+
+/* ledger list (khata ruled look) */
+.list{list-style:none;margin:0;padding:0}
+.item{display:grid;grid-template-columns:56px 1fr auto;gap:var(--s3);padding:var(--s3) 0;border-bottom:1px solid var(--rule);align-items:center}
+.item:last-child{border-bottom:0}
+.thumb{width:56px;height:56px;border-radius:8px;object-fit:cover;background:var(--rule);border:1px solid var(--line);cursor:zoom-in}
+.thumb.none{display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:10px;text-align:center;cursor:default}
+.who{font-weight:600}
+.meta{font-size:13px;color:var(--muted)}
+.amt{text-align:right}
+.amt .t{font-weight:700}
+.amt .u{color:var(--udhaar);font-size:13px;font-weight:600}
+.chips{display:flex;gap:var(--s2);flex-wrap:wrap;margin-bottom:var(--s3)}
+.chip{min-height:36px;padding:0 var(--s3);border-radius:999px;border:1px solid var(--line);background:#fff;cursor:pointer;font-size:14px}
+.chip[aria-pressed="true"]{background:var(--ink);border-color:var(--ink);color:#fff}
+
+/* check queue */
+.check{border-left:4px solid var(--bad)}
+.check .probs{margin:var(--s3) 0;padding:0;list-style:none}
+.check .probs li{background:var(--bad-bg);color:#7F1D1D;padding:var(--s2) var(--s3);border-radius:8px;margin-bottom:6px;font-weight:600}
+.check .probs small{display:block;font-weight:400;color:#7F1D1D;opacity:.85}
+.fixgrid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:var(--s2)}
+.field label{display:block;font-size:12px;color:var(--muted);margin-bottom:2px}
+.field input{width:100%;min-height:44px;border:1px solid var(--line);border-radius:8px;padding:0 var(--s2);background:#fff}
+.field input.changed{border-color:var(--primary);background:#F3F6FF}
+.check-photo{width:100%;max-height:320px;object-fit:contain;background:#0B1220;border-radius:10px;cursor:zoom-in}
+@media (min-width:900px){.check-body{display:grid;grid-template-columns:1fr 1fr;gap:var(--s4)}}
+
+/* stock */
+.bar{height:10px;border-radius:999px;background:var(--rule);overflow:hidden}
+.bar > i{display:block;height:100%;background:var(--ink-2)}
+.bar.low > i{background:var(--bad)}
+
+/* sheet + toast + modal */
+.scrim{position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:40;display:none}
+.scrim.on{display:block}
+.sheet{position:fixed;left:0;right:0;bottom:0;z-index:41;background:#fff;border-radius:18px 18px 0 0;padding:var(--s5) var(--s4) calc(var(--s5) + env(safe-area-inset-bottom));transform:translateY(105%);transition:transform .25s var(--ease);max-height:92vh;overflow:auto}
+.sheet.on{transform:none}
+@media (min-width:768px){.sheet{left:50%;right:auto;width:560px;transform:translate(-50%,105%);bottom:var(--s5);border-radius:18px}.sheet.on{transform:translate(-50%,0)}}
+.seg{display:grid;grid-template-columns:repeat(3,1fr);border:1px solid var(--line);border-radius:10px;overflow:hidden;margin:var(--s2) 0 var(--s4)}
+.seg button{min-height:44px;border:0;background:#fff;cursor:pointer}
+.seg button[aria-pressed="true"]{background:var(--ink);color:#fff;font-weight:700}
+.drop{border:2px dashed #B9C6DD;border-radius:12px;padding:var(--s5);text-align:center;cursor:pointer;background:#FAFBFF}
+.drop img{max-width:100%;max-height:220px;border-radius:8px}
+.steps{list-style:none;padding:0;margin:var(--s4) 0}
+.steps li{display:flex;gap:var(--s2);align-items:center;padding:6px 0;color:var(--muted)}
+.steps li.on{color:var(--ink);font-weight:600}
+.steps li.done{color:var(--ok)}
+.dot{width:10px;height:10px;border-radius:50%;background:#CBD5E1;flex:none}
+.on .dot{background:var(--primary);animation:pulse 1s infinite}
+.done .dot{background:var(--ok)}
+@keyframes pulse{50%{opacity:.35}}
+.toast{position:fixed;left:50%;bottom:150px;transform:translateX(-50%);background:var(--ink);color:#fff;padding:var(--s3) var(--s4);border-radius:10px;z-index:60;max-width:90vw;display:none}
+.toast.on{display:block}
+.zoom{position:fixed;inset:0;background:rgba(2,6,23,.92);z-index:70;display:none;align-items:center;justify-content:center;padding:var(--s4)}
+.zoom.on{display:flex}
+.zoom img{max-width:100%;max-height:100%}
+.pin{max-width:380px;margin:12vh auto;text-align:center}
+.pin input{width:100%;min-height:52px;font-size:22px;text-align:center;letter-spacing:6px;border:1px solid var(--line);border-radius:10px;margin:var(--s4) 0}
+.empty{color:var(--muted);text-align:center;padding:var(--s5)}
+.skel{height:72px;border-radius:12px;background:linear-gradient(90deg,#EEF2F7,#F7F9FC,#EEF2F7);background-size:200% 100%;animation:sk 1.2s infinite}
+@keyframes sk{to{background-position:-200% 0}}
+.note{font-size:13px;color:var(--muted);display:flex;gap:6px;align-items:flex-start}
+.note svg{width:16px;height:16px;flex:none;margin-top:2px}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">Pakka Hisaab<small>Demo Plastics, Ravi Road</small></div>
+  <span class="demo" title="All data on this page is made up">DEMO DATA</span>
+</header>
+
+<div id="pinScreen" class="pin" hidden>
+  <h1>Owner PIN</h1>
+  <p class="sub">Apna PIN dalein / Enter your PIN</p>
+  <form id="pinForm"><label class="sr" for="pin">PIN</label>
+    <input id="pin" type="password" inputmode="numeric" autocomplete="current-password" required>
+    <button class="btn primary" style="width:100%;justify-content:center">Kholein / Open</button></form>
+  <p id="pinErr" class="sub" role="alert"></p>
+</div>
+
+<div class="layout" id="app" hidden>
+  <nav class="bottom" aria-label="Sections">
+    <button data-tab="today" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg><span>Aaj</span></button>
+    <button data-tab="check"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01"/></svg><span>Check karein</span><span class="badge" id="checkBadge"></span></button>
+    <button data-tab="khata"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5zM4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/></svg><span>Khata</span></button>
+    <button data-tab="buyers"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM22 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/></svg><span>Buyers</span></button>
+    <button data-tab="stock"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7.5 4.3 9 5.2M21 16V8a2 2 0 0 0-1-1.7l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.7l7 4a2 2 0 0 0 2 0l7-4a2 2 0 0 0 1-1.7zM3.3 7 12 12l8.7-5M12 22V12"/></svg><span>Stock</span></button>
+  </nav>
+  <main id="main" tabindex="-1"><div class="skel"></div></main>
+</div>
+
+<button class="btn primary fab" id="fab" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"/></svg>Parchi bhejein</button>
+
+<div class="scrim" id="scrim"></div>
+<section class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+  <div class="row"><h2 id="sheetTitle" style="margin:0">Parchi bhejein / Send a parchi</h2><span class="spacer"></span>
+    <button class="btn ghost" id="sheetClose" aria-label="Close">Band</button></div>
+  <p class="sub" style="margin-top:6px">Same as sending the photo on WhatsApp. Demo fallback.</p>
+  <div id="upForm">
+    <span class="field"><label>Kis cheez ki parchi? / Type</label></span>
+    <div class="seg" role="group" aria-label="Type">
+      <button data-kind="sale" aria-pressed="true">Sale</button><button data-kind="purchase" aria-pressed="false">Purchase</button><button data-kind="expense" aria-pressed="false">Kharcha</button>
+    </div>
+    <div class="field" style="margin-bottom:12px"><label for="sender">Kis ne bheji? / Sent by</label>
+      <select id="sender" style="width:100%;min-height:44px;border:1px solid var(--line);border-radius:8px;padding:0 8px;background:#fff">
+        <option>Bilal (demo staff)</option><option>Asif (demo staff)</option><option>Owner</option></select></div>
+    <label class="drop" id="drop"><input type="file" id="file" accept="image/*" capture="environment" class="sr">
+      <div id="dropInner"><strong>Photo lein ya chunein</strong><br><span class="meta">Take or choose a photo of the parchi</span></div></label>
+    <div style="margin-top:16px"><button class="btn primary" id="sendBtn" disabled style="width:100%;justify-content:center">Bhejein / Send</button></div>
+  </div>
+  <ol class="steps" id="steps" hidden>
+    <li data-s="0"><span class="dot"></span>Photo mili / Photo received</li>
+    <li data-s="1"><span class="dot"></span>AI parh raha hai / Reading the parchi</li>
+    <li data-s="2"><span class="dot"></span>Hisaab check / Checking the maths</li>
+    <li data-s="3"><span class="dot"></span>Khata mein / Saved</li>
+  </ol>
+  <div id="result" aria-live="polite"></div>
+</section>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<div class="zoom" id="zoom" role="dialog" aria-label="Parchi photo"><img alt="Parchi photo, enlarged"></div>
+
+<script>
+"use strict";
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const rs=n=>n==null?"-":"Rs "+Number(n).toLocaleString("en-PK");
+const isUrdu=s=>/[؀-ۿ]/.test(s||"");
+const name=s=>isUrdu(s)?`<span class="ur">${esc(s)}</span>`:esc(s||"Unknown");
+const t=iso=>{if(!iso)return"";const d=new Date(iso);return d.toLocaleString("en-PK",{timeZone:"Asia/Karachi",day:"numeric",month:"short",hour:"numeric",minute:"2-digit"})};
+const ICON={ok:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>',
+ bad:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M12 8v5M12 17h.01"/><circle cx="12" cy="12" r="10"/></svg>',
+ eye:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>',
+ dl:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>',
+ bell:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.9 1.9 0 0 0 3.4 0"/></svg>',
+ info:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>'};
+function pill(e){
+  if(e.status==="needs_check")return `<span class="pill p-bad">${ICON.bad}Check karein</span>`;
+  if(e.status==="retake_requested")return `<span class="pill p-warn">${ICON.bad}Nayi photo</span>`;
+  if(e.status==="resolved")return `<span class="pill p-info">${ICON.ok}Owner ne theek kiya</span>`;
+  if(e.verdict==="VERIFIED")return `<span class="pill p-ok">${ICON.ok}Hisaab sahi</span>`;
+  return `<span class="pill p-warn">${ICON.eye}Ek nazar dekhein</span>`;
+}
+let TOKEN=localStorage.getItem("pk_t")||"", S=null, TAB=location.hash.slice(1)||"today", KIND="sale", FILTER="all", IMG=null;
+
+async function api(path,opts={}){
+  const r=await fetch(path,{...opts,headers:{"content-type":"application/json","x-pakka-token":TOKEN,...(opts.headers||{})}});
+  if(r.status===401){localStorage.removeItem("pk_t");TOKEN="";showPin("PIN galat hai / Wrong PIN");throw new Error("auth")}
+  const j=await r.json(); if(!r.ok)throw new Error(j.error||"error"); return j;
+}
+function toast(msg){const el=$("#toast");el.textContent=msg;el.classList.add("on");clearTimeout(toast.h);toast.h=setTimeout(()=>el.classList.remove("on"),3200)}
+function showPin(err=""){$("#app").hidden=true;$("#fab").hidden=true;$("#pinScreen").hidden=false;$("#pinErr").textContent=err;$("#pin").focus()}
+$("#pinForm").addEventListener("submit",e=>{e.preventDefault();TOKEN=$("#pin").value.trim();localStorage.setItem("pk_t",TOKEN);boot()});
+
+async function load(){S=await api("/api/state");render()}
+async function boot(){
+  $("#pinScreen").hidden=true;$("#app").hidden=false;$("#fab").hidden=false;
+  try{await load()}catch(e){if(e.message!=="auth")$("#main").innerHTML=`<div class="card empty">Connection nahi ho saka. Dobara koshish karein.<br><small>${esc(e.message)}</small></div>`}
+}
+function go(tab){TAB=tab;history.replaceState(null,"","#"+tab);render();$("#main").focus({preventScroll:true});window.scrollTo(0,0)}
+$$("nav.bottom button").forEach(b=>b.addEventListener("click",()=>go(b.dataset.tab)));
+
+function render(){
+  if(!S)return;
+  const n=S.summary.needs_check,b=$("#checkBadge");b.textContent=n;b.classList.toggle("on",n>0);b.setAttribute("aria-label",n+" need checking");
+  $$("nav.bottom button").forEach(x=>{if(x.dataset.tab===TAB)x.setAttribute("aria-current","page");else x.removeAttribute("aria-current")});
+  ({today:vToday,check:vCheck,khata:vKhata,buyers:vBuyers,stock:vStock}[TAB]||vToday)();
+  $$("[data-zoom]").forEach(i=>i.addEventListener("click",()=>{$("#zoom img").src=i.dataset.zoom;$("#zoom").classList.add("on")}));
+}
+$("#zoom").addEventListener("click",()=>$("#zoom").classList.remove("on"));
+
+function entryRow(e){
+  const f=e.fields||{},items=(f.lines||[]).map(l=>`${l.qty??""} ${esc((l.desc||"").replace(/^bags?\s*/i,""))}`).join(", ");
+  const th=e.photo_url?`<img class="thumb" src="${esc(e.photo_url)}" alt="Parchi photo" data-zoom="${esc(e.photo_url)}" loading="lazy">`:`<div class="thumb none">demo<br>no photo</div>`;
+  return `<li class="item">${th}<div><div class="who">${name(e.party_key||f.party)}</div>
+   <div class="meta">${esc(items)||esc(f.doc_type||"")}</div>
+   <div class="meta">${t(e.created_at)} &middot; ${esc(e.sent_by||"")}${f.bill_no?` &middot; Bill ${esc(f.bill_no)}`:""}</div>
+   <div style="margin-top:4px">${pill(e)}</div></div>
+   <div class="amt num"><div class="t">${rs(f.total)}</div>${e.udhaar>0?`<div class="u">Udhaar ${rs(e.udhaar)}</div>`:""}</div></li>`;
+}
+
+function vToday(){
+  const s=S.summary,rem=S.reminders.filter(r=>!r.sent),done=S.reminders.filter(r=>r.sent);
+  $("#main").innerHTML=`<h1>Aaj ka hisaab</h1><p class="sub">Today &middot; ${t(S.now)}</p>
+  <div class="grid stats">
+    <div class="card stat"><div class="k"><b>Aaj ki sale</b>Sales today</div><div class="v num">${rs(s.sales)}</div></div>
+    <div class="card stat udh"><div class="k"><b>Udhaar diya</b>Credit given</div><div class="v num">${rs(s.udhaar)}</div></div>
+    <div class="card stat"><div class="k"><b>Wasooli</b>Received</div><div class="v num">${rs(s.received)}</div></div>
+    <button class="card stat ${s.needs_check?"alert":""}" style="text-align:left;cursor:pointer" data-go="check"><div class="k"><b>Check karein</b>Need your look</div><div class="v num">${s.needs_check}</div></button>
+  </div>
+  <section class="card" aria-labelledby="remT"><div class="row"><h2 id="remT" style="margin:0">Aaj ke reminders</h2><span class="spacer"></span>${ICON.bell}</div>
+   <p class="note" style="margin:8px 0 12px">${ICON.info}<span>Koi message aap ki manzoori ke baghair nahi jata. Nothing is sent until you approve.</span></p>
+   ${rem.length?`<ul class="list">${rem.map(r=>`<li class="item" style="grid-template-columns:1fr auto"><div><div class="who">${name(r.buyer)}</div><div class="meta">Due ${esc(r.due)} &middot; ${r.when==="overdue"?'<span class="pill p-bad">Overdue</span>':esc(r.when)}</div></div><div class="amt num"><div class="u">${rs(r.amount)}</div></div></li>`).join("")}</ul>
+   <button class="btn ok" id="approveAll" style="width:100%;justify-content:center;margin-top:12px">${ICON.ok}Haan, ${rem.length} reminders bhej do</button>`
+   :`<p class="empty">Aaj koi reminder nahi. ${done.length?done.length+" approved.":""}</p>`}
+  </section>
+  <section class="card"><div class="row"><h2 style="margin:0">Din ka khata</h2><span class="spacer"></span>
+   <a class="btn" href="/api/khata.csv?t=${encodeURIComponent(TOKEN)}">${ICON.dl}CSV</a></div>
+   <p class="sub" style="margin:8px 0 0">End-of-day file for your accounting software. No re-typing at night.</p></section>
+  <section class="card"><h2>Kya hua / Activity</h2><ul class="list">${S.events.slice(0,8).map(ev=>`<li class="item" style="grid-template-columns:1fr"><div><div>${esc(evText(ev))}</div><div class="meta">${t(ev.at)} &middot; ${esc(ev.by||"")}</div></div></li>`).join("")||'<li class="empty">Abhi kuch nahi</li>'}</ul></section>
+  ${S.entries.length?"":`<section class="card"><h2>Shuru karein</h2><p class="sub">Load sample DEMO DATA to see the dashboard working.</p><button class="btn" id="seedBtn">Demo data load karein</button></section>`}`;
+  $$("[data-go]").forEach(x=>x.addEventListener("click",()=>go(x.dataset.go)));
+  $("#approveAll")?.addEventListener("click",async ev=>{ev.target.disabled=true;await api("/api/reminders/approve",{method:"POST",body:JSON.stringify({keys:rem.map(r=>r.key)})});toast("Approved. WhatsApp setup ke baad bhej diye jayenge.");load()});
+  $("#seedBtn")?.addEventListener("click",async ev=>{ev.target.disabled=true;await api("/api/seed",{method:"POST",body:"{}"});toast("DEMO DATA loaded");load()});
+}
+function evText(ev){return({parchi_received:`Parchi aayi (${ev.verdict==="VERIFIED"?"hisaab sahi":ev.verdict==="FAILED"?"check karni hai":"ek nazar"})`,owner_corrected:`Owner ne parchi theek ki (${ev.was} -> ${ev.now})`,retake_requested:"Nayi photo mangwayi",reminders_approved:`${ev.count} reminders approve`,demo_seeded:"DEMO DATA load hua"})[ev.kind]||ev.kind}
+
+function vCheck(){
+  const q=S.entries.filter(e=>e.status==="needs_check"||e.status==="retake_requested");
+  $("#main").innerHTML=`<h1>Check karein</h1><p class="sub">Sirf woh parchiyan jin ka hisaab match nahi hua. Only parchis whose numbers did not add up.</p>
+  ${q.length?q.map(checkCard).join(""):`<div class="card empty">${ICON.ok}<br>Sab theek hai. Nothing to check.</div>`}`;
+  $$("[data-fix]").forEach(f=>f.addEventListener("submit",fixSubmit));
+  $$(".fixgrid input").forEach(i=>i.addEventListener("input",()=>i.classList.toggle("changed",i.value!==i.defaultValue)));
+  $$("[data-retake]").forEach(b=>b.addEventListener("click",async()=>{b.disabled=true;await api("/api/resolve",{method:"POST",body:JSON.stringify({id:b.dataset.retake,action:"retake"})});toast("Staff se nayi photo mangwa li");load()}));
+}
+function checkCard(e){
+  const f=e.fields||{},lines=f.lines||[];
+  const probs=(e.check?.problems||[]).map(p=>`<li>${esc(p.ur||p.en)}<small>${esc(p.en)}</small></li>`).join("");
+  const warn=(e.warnings||[]).map(w=>`<li style="background:var(--warn-bg);color:var(--warn)">${esc(w)}</li>`).join("");
+  const inp=(k,v,l)=>`<div class="field"><label>${l}</label><input name="${k}" inputmode="numeric" class="num" value="${esc(v??"")}"></div>`;
+  return `<article class="card check"><div class="row"><div><div class="who">${name(e.party_key||f.party)}</div><div class="meta">${t(e.created_at)} &middot; ${esc(e.sent_by)}${f.bill_no?" &middot; Bill "+esc(f.bill_no):""}</div></div><span class="spacer"></span>${pill(e)}</div>
+  <ul class="probs">${probs}${warn}</ul>
+  <div class="check-body">${e.photo_url?`<img class="check-photo" src="${esc(e.photo_url)}" alt="Parchi photo" data-zoom="${esc(e.photo_url)}">`:"<div></div>"}
+  <form data-fix="${esc(e.id)}"><p class="note">${ICON.info}<span>Photo dekh kar ghalat number theek karein. Code dobara hisaab check karega.</span></p>
+   ${lines.map((l,i)=>`<div class="meta" style="margin-top:8px">${esc(l.desc||"Line "+(i+1))}</div><div class="fixgrid">${inp(`l${i}.qty`,l.qty,"Bags")}${inp(`l${i}.rate`,l.rate,"Rate")}${inp(`l${i}.amount`,l.amount,"Raqam")}</div>`).join("")}
+   <div class="fixgrid" style="margin-top:12px">${inp("total",f.total,"Total")}${inp("balance",f.balance,"Baqaya")}<div></div></div>
+   <div class="row" style="margin-top:16px;flex-wrap:wrap"><button class="btn ok">${ICON.ok}Theek hai, save</button><button type="button" class="btn" data-retake="${esc(e.id)}">Nayi photo mangwao</button></div>
+  </form></div></article>`;
+}
+async function fixSubmit(ev){
+  ev.preventDefault();const fm=ev.target,id=fm.dataset.fix,patch={lines:[]};
+  const num=v=>v===""?null:Number(String(v).replace(/[^\d]/g,""));
+  fm.querySelectorAll("input").forEach(i=>{const m=i.name.match(/^l(\d+)\.(\w+)$/);if(m){(patch.lines[m[1]]??={})[m[2]]=num(i.value)}else patch[i.name]=num(i.value)});
+  const btn=fm.querySelector(".btn.ok");btn.disabled=true;
+  const e=await api("/api/resolve",{method:"POST",body:JSON.stringify({id,action:"accept",patch})});
+  toast(e.status==="resolved"?"Hisaab match! Khata mein chala gaya.":"Abhi bhi match nahi hua - dobara dekhein");load();
+}
+
+function vKhata(){
+  const fs={all:()=>true,udhaar:e=>e.udhaar>0,check:e=>e.status==="needs_check",ok:e=>e.verdict==="VERIFIED"};
+  const list=S.entries.filter(fs[FILTER]);
+  $("#main").innerHTML=`<div class="row"><div><h1>Khata</h1><p class="sub">Har parchi, photo ke saath. Every parchi with its photo as proof.</p></div><span class="spacer"></span>
+   <a class="btn" href="/api/khata.csv?t=${encodeURIComponent(TOKEN)}">${ICON.dl}CSV</a></div>
+  <div class="chips" role="group" aria-label="Filter">${[["all","Sab"],["udhaar","Udhaar"],["check","Check"],["ok","Sahi"]].map(([k,l])=>`<button class="chip" data-f="${k}" aria-pressed="${FILTER===k}">${l}</button>`).join("")}</div>
+  <div class="card">${list.length?`<ul class="list">${list.map(entryRow).join("")}</ul>`:'<p class="empty">Koi parchi nahi</p>'}</div>`;
+  $$("[data-f]").forEach(c=>c.addEventListener("click",()=>{FILTER=c.dataset.f;vKhata();render()}));
+}
+
+function vBuyers(){
+  $("#main").innerHTML=`<h1>Buyers</h1><p class="sub">Kis ka kitna udhaar, kab dena hai. Who owes what, and when.</p>
+  ${S.buyers.length?S.buyers.map((b,i)=>`<details class="card"><summary class="row" style="cursor:pointer;list-style:none;min-height:44px">
+    <div><div class="who">${name(b.name)}</div><div class="meta">${b.next_due?"Next due "+esc(b.next_due):"Koi udhaar nahi"}</div></div><span class="spacer"></span>
+    ${b.overdue?'<span class="pill p-bad">Overdue</span>':""}<div class="amt num"><div class="u" style="font-size:16px">${rs(b.balance)}</div></div></summary>
+    <ul class="list" style="margin-top:12px">${b.entries.slice().reverse().map(x=>`<li class="item" style="grid-template-columns:1fr auto"><div><div class="meta">${t(x.at)}${x.due?" &middot; due "+esc(x.due):""}</div></div><div class="amt num"><div class="t">${rs(x.total)}</div>${x.udhaar?`<div class="u">${rs(x.udhaar)}</div>`:""}</div></li>`).join("")}</ul></details>`).join("")
+  :'<div class="card empty">Abhi koi buyer nahi</div>'}`;
+}
+
+function vStock(){
+  const max=Math.max(40,...S.stock.map(s=>s.bags));
+  $("#main").innerHTML=`<h1>Stock</h1><p class="sub">Parchiyon se khud hisaab hota hai (bags). Counted from purchases and sales.</p>
+  <div class="card"><ul class="list">${S.stock.map(s=>`<li class="item" style="grid-template-columns:1fr 1fr auto"><div><div class="who">${esc(s.item)}</div>
+   <div class="meta">${s.days_left!=null?`~${s.days_left} din ka stock`:"&nbsp;"}</div></div>
+   <div class="bar ${s.low?"low":""}" role="img" aria-label="${s.bags} bags"><i style="width:${Math.max(0,Math.min(100,s.bags/max*100))}%"></i></div>
+   <div class="amt num"><div class="t">${s.bags} bags</div>${s.low?'<span class="pill p-bad">Kam hai</span>':""}</div></li>`).join("")||'<li class="empty">Stock data nahi</li>'}</ul></div>
+  <p class="note">${ICON.info}<span>Jab koi order stock se zyada ho, parchi pe warning aati hai, advance lene se pehle. Oversell warning before taking an advance.</span></p>`;
+}
+
+/* upload sheet */
+const openSheet=()=>{$("#scrim").classList.add("on");$("#sheet").classList.add("on");$("#result").innerHTML="";$("#steps").hidden=true;$("#upForm").hidden=false;$("#sheetClose").focus()};
+const closeSheet=()=>{$("#scrim").classList.remove("on");$("#sheet").classList.remove("on");$("#fab").focus()};
+$("#fab").addEventListener("click",openSheet);$("#sheetClose").addEventListener("click",closeSheet);$("#scrim").addEventListener("click",closeSheet);
+document.addEventListener("keydown",e=>{if(e.key==="Escape"){closeSheet();$("#zoom").classList.remove("on")}});
+$$(".seg button").forEach(b=>b.addEventListener("click",()=>{KIND=b.dataset.kind;$$(".seg button").forEach(x=>x.setAttribute("aria-pressed",x===b))}));
+$("#file").addEventListener("change",async e=>{
+  const f=e.target.files[0];if(!f)return;
+  IMG=await shrink(f,1600,.85);
+  $("#dropInner").innerHTML=`<img src="data:image/jpeg;base64,${IMG}" alt="Selected parchi">`;$("#sendBtn").disabled=false;
+});
+function shrink(file,maxSide,q){return new Promise((res,rej)=>{const img=new Image();img.onload=()=>{const k=Math.min(1,maxSide/Math.max(img.width,img.height));const c=document.createElement("canvas");c.width=Math.round(img.width*k);c.height=Math.round(img.height*k);c.getContext("2d").drawImage(img,0,0,c.width,c.height);res(c.toDataURL("image/jpeg",q).split(",")[1])};img.onerror=rej;img.src=URL.createObjectURL(file)})}
+$("#sendBtn").addEventListener("click",async()=>{
+  $("#upForm").hidden=true;const st=$("#steps");st.hidden=false;const L=[...st.children];
+  const step=i=>L.forEach((li,j)=>{li.className=j<i?"done":j===i?"on":""});step(0);
+  const timers=[setTimeout(()=>step(1),600),setTimeout(()=>step(2),7000)];
+  try{
+    const e=await api("/api/upload",{method:"POST",body:JSON.stringify({image_b64:IMG,fmt:"jpeg",kind:KIND,sender:$("#sender").value})});
+    timers.forEach(clearTimeout);step(4);
+    const probs=(e.check?.problems||[]).map(p=>`<li>${esc(p.ur||p.en)}</li>`).join("");
+    $("#result").innerHTML=`<div class="card ${e.status==="needs_check"?"check":""}"><div class="row"><div class="who">${name(e.party_key)}</div><span class="spacer"></span>${pill(e)}</div>
+      <div class="meta num">Total ${rs(e.fields?.total)}${e.udhaar>0||(e.fields?.balance>0)?" &middot; Udhaar "+rs(e.fields?.balance):""} &middot; ${e.reads} AI read${e.reads>1?"s":""}</div>
+      ${probs?`<ul class="probs" style="padding:0;list-style:none;margin-top:8px">${probs}</ul>`:""}
+      ${(e.warnings||[]).map(w=>`<p class="note" style="color:var(--warn)">${ICON.info}<span>${esc(w)}</span></p>`).join("")}
+      <button class="btn" id="doneBtn" style="margin-top:8px">Theek hai</button></div>`;
+    $("#doneBtn").addEventListener("click",()=>{closeSheet();go(e.status==="needs_check"?"check":"khata")});
+    IMG=null;$("#sendBtn").disabled=true;$("#dropInner").innerHTML='<strong>Photo lein ya chunein</strong><br><span class="meta">Take or choose a photo of the parchi</span>';load();
+  }catch(err){timers.forEach(clearTimeout);$("#result").innerHTML=`<div class="card empty">Masla: ${esc(err.message)}. Dobara koshish karein.</div>`;$("#upForm").hidden=false}
+});
+
+TOKEN?boot():showPin();
+</script>
+</body>
+</html>

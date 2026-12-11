@@ -1,0 +1,20 @@
+# Secrets: never commit
+.env
+*.env
+.aws/
+credentials
+*secret*
+*token*
+
+# Real-world samples (contain real personal data, rule 4). Only synthetic, labelled demo data goes in samples/demo/
+real-samples/
+*.real.*
+
+# Build and Python
+build/
+dist/
+*.zip
+__pycache__/
+*.pyc
+.venv/
+venv/
