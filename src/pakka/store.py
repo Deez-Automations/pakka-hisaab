@@ -235,3 +235,22 @@ def chat_history(uid: str) -> list[dict]:
 
 def save_chat(uid: str, turns: list[dict]) -> None:
     _table.put_item(Item={"pk": GPK, "sk": f"CHAT#{uid}", "data": json.dumps(turns[-12:], ensure_ascii=False)})
+
+
+def clear_chat(uid: str) -> None:
+    _table.delete_item(Key={"pk": GPK, "sk": f"CHAT#{uid}"})
+
+
+def wipe_business(biz: str) -> int:
+    """Delete every ledger item of one business (entries, events, reminders, stock). Registry stays."""
+    pk, n = f"BIZ#{biz}", 0
+    kw = {"KeyConditionExpression": Key("pk").eq(pk), "ProjectionExpression": "pk, sk"}
+    while True:
+        r = _table.query(**kw)
+        with _table.batch_writer() as bw:
+            for it in r["Items"]:
+                bw.delete_item(Key={"pk": it["pk"], "sk": it["sk"]})
+                n += 1
+        if "LastEvaluatedKey" not in r:
+            return n
+        kw["ExclusiveStartKey"] = r["LastEvaluatedKey"]

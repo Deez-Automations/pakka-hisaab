@@ -41,12 +41,12 @@ _CTX = {"url": "", "shop": SHOP, "name": ""}
 
 HELP_STAFF = ("Hi, I'm Ayesha, the khata assistant for {shop} (I'm an AI assistant).\n"
               "Send me a clear photo of each parchi and I'll check the maths and put it in the khata.\n"
-              "For a purchase parchi, write 'purchase' in the caption. You can also just ask me things.")
+              "For a purchase parchi, write 'purchase' in the caption. You can also just talk to me.")
 HELP_OWNER = ("Hi, I'm Ayesha, your khata assistant (an AI assistant).\n"
               "Your staff send me parchi photos; I check the maths and book them. I only bother you when "
               "something doesn't add up.\n"
-              "Try: 'today', 'reminders', 'invite' (staff and buyer join links), 'pin' (new dashboard PIN), "
-              "or just ask me anything about your khata.\n"
+              "Just tell me what you need in your own words: today's numbers, payment reminders, a new "
+              "dashboard PIN, join links for your staff, or anything about your khata.\n"
               "Dashboard: {url}")
 RETAKE_TIPS = "Please send a new photo: parchi flat on a table, good light, whole parchi in the frame, no shadow."
 
@@ -95,8 +95,9 @@ def _link(code: str) -> str:
 
 def _invite_text(biz: str) -> str:
     if biz == DEMO_BIZ:
-        return "The demo business uses fixed join links; ask the presenter."
-    inv = (store.business(biz) or {}).get("invites") or {}
+        inv = {"staff": tg.JOIN.get("staff", ""), "buyer": tg.JOIN.get("buyer", "")}
+    else:
+        inv = (store.business(biz) or {}).get("invites") or {}
     return (f"Staff join link (they send parchi photos):\n{_link(inv.get('staff', ''))}\n\n"
             f"Buyer join link (gets payment reminders, only after you approve):\n{_link(inv.get('buyer', ''))}")
 
@@ -114,7 +115,7 @@ def _tg_join(sender: str, code: str, name: str) -> None:
             msg = (HELP_OWNER if r == "owner" else HELP_STAFF if r == "staff" else
                    "Hi again. Payment reminders from {shop} come here, only after the owner approves them.")
             _safe_send(T.send_text, sender, msg.format(shop=_CTX["shop"], url=dash_url()) +
-                       ("\nForgot your PIN? Send 'pin'." if r == "owner" and rec["biz"] != DEMO_BIZ else ""))
+                       ("\nForgot your PIN? Just ask me for a new one." if r == "owner" else ""))
             return
         if not store.rate_ok("newbiz", LIMIT_NEW_BIZ):
             _safe_send(T.send_text, sender, "Sorry, the demo is full for today. Please try again tomorrow.")
@@ -127,7 +128,7 @@ def _tg_join(sender: str, code: str, name: str) -> None:
                    f"Welcome! I'm Ayesha, your khata assistant (an AI assistant). I've opened a private khata for "
                    f"{shop}; only you and the people you invite can see it.\n\n"
                    f"Your dashboard: {dash_url()}\nYour PIN: {pin}\n"
-                   f"Keep the PIN private. Send 'pin' any time for a new one.\n\n"
+                   f"Keep the PIN private. Ask me any time for a new one.\n\n"
                    f"Send me a photo of a parchi to try it, or ask me anything.\n\n" + _invite_text(biz))
         return
     if (j := tg.join_role(code)):
@@ -260,7 +261,7 @@ def handle_message(m: dict, names: dict, url: str, process_photo, resolve) -> No
     bid = ""
     if mtype == "interactive" and who == "owner":
         bid = ((m.get("interactive") or {}).get("button_reply") or {}).get("id", "")
-    elif mtype == "text" and who == "owner":  # typed replies stand in for buttons (Twilio sandbox)
+    elif mtype == "text" and who == "owner" and not TG:  # typed replies stand in for buttons (WhatsApp sandboxes)
         typed = ((m.get("text") or {}).get("body") or "").strip().lower().strip(".!'\"")
         if typed in ("yes", "yes, send all", "yes send all", "send", "send all", "haan"):
             bid = "remind:approve"
@@ -269,7 +270,11 @@ def handle_message(m: dict, names: dict, url: str, process_photo, resolve) -> No
                              key=lambda e: e["created_at"], reverse=True)
             bid = f"retake:{flagged[0]['id']}" if flagged else "retake:none"
     if bid:
-        if bid.startswith("retake:"):
+        if bid == "reset:confirm" and who == "owner":
+            _reset_business(sender)
+        elif bid == "reset:cancel":
+            _safe_send(T.send_text, sender, "Okay, nothing was deleted.")
+        elif bid.startswith("retake:"):
             e = store.get_entry(bid.split(":", 1)[1]) if bid != "retake:none" else None
             if not e:
                 _safe_send(T.send_text, owner(), "There is no flagged parchi right now.")
@@ -286,31 +291,10 @@ def handle_message(m: dict, names: dict, url: str, process_photo, resolve) -> No
 
     if mtype == "text":
         text = ((m.get("text") or {}).get("body") or "").strip().lower().lstrip("/")  # Telegram menu: /today
-        if text in ("start", "help", "menu"):
-            _safe_send(T.send_text, sender, (HELP_OWNER if who == "owner" else HELP_STAFF).format(
-                shop=_CTX["shop"], url=dash_url()))
-        elif TG and who == "owner" and text in ("pin", "new pin", "newpin", "reset pin"):
-            if store.BIZ == DEMO_BIZ:
-                _safe_send(T.send_text, sender, "The demo business PIN is kept by the presenter.")
-            else:
-                _safe_send(T.send_text, sender, f"Your new dashboard PIN: {store.new_pin(store.BIZ)}\n"
-                                                f"The old PIN no longer works. Dashboard: {dash_url()}")
-                store.add_event("pin_changed", {"by": "Owner"})
-        elif TG and who == "owner" and text in ("invite", "invites", "links", "join links"):
-            _safe_send(T.send_text, sender, _invite_text(store.BIZ))
-        elif who == "owner" and text in ("today", "aaj", "summary"):
-            s = ledger.summary(store.entries())
-            _safe_send(T.send_text, sender,
-                       f"Today so far:\nSales {rs(s['sales'])}\nCredit given {rs(s['udhaar'])}\n"
-                       f"Cash received {rs(s['received'])}\nParchis {s['parchis']}\nTo check {s['needs_check']}\n{dash_url()}")
+        if who == "owner" and text in ("today", "aaj", "summary"):
+            _do(sender, who, "today")
         elif who == "owner" and text in ("reminders", "reminder", "yaad"):
-            pending = [r for r in ledger.due_reminders(store.entries(), store.sent_reminders()) if not r["sent"]]
-            if not pending:
-                _safe_send(T.send_text, sender, "No payment reminders due today.")
-            else:
-                lines = "\n".join(f"- {r['buyer']}: {rs(r['amount'])}, due {r['due']}" for r in pending)
-                _safe_send(T.send_buttons, sender, f"Payment reminders due:\n{lines}\nSend them now?",
-                           [("remind:approve", "Yes, send all")])
+            _do(sender, who, "reminders")
         elif TG:
             body = ((m.get("text") or {}).get("body") or "").strip()
             if not store.rate_ok(f"chat#{sender}", LIMIT_CHAT):
@@ -318,20 +302,85 @@ def handle_message(m: dict, names: dict, url: str, process_photo, resolve) -> No
                                                 "still work, and I'll be back to chatting tomorrow.")
                 return
             try:
-                out = assistant.reply(sender, who, _CTX["name"], _CTX["shop"], body)
-            except Exception as ex:  # model unavailable: fall back to the plain help text
+                action, reply = assistant.route(sender, who, _CTX["name"], _CTX["shop"], body)
+            except Exception as ex:  # model unavailable: plain help instead of silence
                 store.add_event("assistant_failed", {"by": "system", "error": str(ex)[:300]})
-                out = (HELP_OWNER if who == "owner" else HELP_STAFF).format(shop=_CTX["shop"], url=dash_url())
-            _safe_send(T.send_text, sender, out)
+                action, reply = "help", ""
+            if action == "none":
+                _safe_send(T.send_text, sender, reply)
+            else:
+                _do(sender, who, action)
         else:
-            _safe_send(T.send_text, sender, (HELP_OWNER if who == "owner" else HELP_STAFF).format(
-                shop=_CTX["shop"], url=dash_url()))
+            _do(sender, who, "help")
         return
 
     if mtype == "audio":
         _safe_send(T.send_text, sender, "Voice notes are not supported yet. Please send a photo of the parchi.")
         return
     _safe_send(T.send_text, sender, "Please send a photo of the parchi.")
+
+
+# ---------- actions (asked for in plain words; code checks the role) ----------
+
+def _do(sender: str, who: str, action: str) -> None:
+    help_text = (HELP_OWNER if who == "owner" else HELP_STAFF).format(shop=_CTX["shop"], url=dash_url())
+    if action == "clear_chat":
+        store.clear_chat(sender)
+        _safe_send(T.send_text, sender, "Done, fresh chat. I've forgotten our conversation; the khata is unchanged.")
+        return
+    if who != "owner" or action == "help":
+        _safe_send(T.send_text, sender, help_text)
+        return
+    if action == "today":
+        s = ledger.summary(store.entries())
+        _safe_send(T.send_text, sender,
+                   f"Today so far:\nSales {rs(s['sales'])}\nCredit given {rs(s['udhaar'])}\n"
+                   f"Cash received {rs(s['received'])}\nParchis {s['parchis']}\nTo check {s['needs_check']}\n{dash_url()}")
+    elif action == "reminders":
+        pending = [r for r in ledger.due_reminders(store.entries(), store.sent_reminders()) if not r["sent"]]
+        if not pending:
+            _safe_send(T.send_text, sender, "No payment reminders are due right now.")
+        else:
+            lines = "\n".join(f"- {r['buyer']}: {rs(r['amount'])}, due {r['due']}" for r in pending)
+            _safe_send(T.send_buttons, sender, f"Payment reminders due:\n{lines}\nSend them now?",
+                       [("remind:approve", "Yes, send all")])
+    elif action == "dashboard_link":
+        _safe_send(T.send_text, sender, f"Your dashboard: {dash_url()}\nIf you've lost the PIN, just ask me for a new one.")
+    elif action == "new_pin":
+        pin = store.new_pin(store.BIZ)
+        store.add_event("pin_changed", {"by": "Owner"})
+        _safe_send(T.send_text, sender, f"Your new dashboard PIN: {pin}\nThe old PIN no longer works.\n"
+                                        f"Dashboard: {dash_url()}")
+    elif action == "invite_links":
+        _safe_send(T.send_text, sender, _invite_text(store.BIZ))
+    elif action == "ask_new_photo":
+        flagged = sorted((e for e in store.entries() if e.get("status") == "needs_check"),
+                         key=lambda e: e["created_at"], reverse=True)
+        if not flagged:
+            _safe_send(T.send_text, sender, "There is no flagged parchi right now.")
+        else:
+            _safe_send(T.send_buttons, sender, f"Ask staff for a new photo of the {flagged[0].get('party_key') or ''} "
+                                               f"parchi?", [(f"retake:{flagged[0]['id']}", "Ask new photo")])
+    elif action == "delete_everything":
+        what = ("reset the demo khata to fresh DEMO DATA" if store.BIZ == DEMO_BIZ
+                else "delete every parchi, payment and reminder in your khata")
+        _safe_send(T.send_buttons, sender, f"This will {what}, and clear our chat. It cannot be undone. Are you sure?",
+                   [("reset:confirm", "Yes, delete"), ("reset:cancel", "No, keep it")])
+    else:
+        _safe_send(T.send_text, sender, help_text)
+
+
+def _reset_business(sender: str) -> None:
+    n = store.wipe_business(store.BIZ)
+    store.clear_chat(sender)
+    if store.BIZ == DEMO_BIZ:
+        from . import app  # loaded already (app imports bot); seed lives with the pipeline
+        app.seed()
+        msg = "Done. The demo khata is back to fresh DEMO DATA and our chat is cleared."
+    else:
+        msg = "Done. Your khata is empty and our chat is cleared. Send a parchi photo whenever you're ready."
+    store.add_event("business_reset", {"by": "Owner", "items": n})
+    _safe_send(T.send_text, sender, msg)
 
 
 # ---------- outbound reminders (only after owner approval) ----------

@@ -64,11 +64,13 @@ def _auth(event) -> int:
     biz = (h.get("x-pakka-biz") or DEMO_BIZ).strip()
     if not re.fullmatch(r"[a-z0-9]{1,20}", biz):
         return 401
-    if biz == DEMO_BIZ:
+    b = store.business(biz)
+    if b and b.get("pin"):  # any business whose PIN was issued by the bot (the demo one too, once asked)
+        ok = hmac.compare_digest(store.pin_hash(tok, b["salt"]), b["pin"])
+    elif biz == DEMO_BIZ:  # demo PIN from deploy, until the owner asks the bot for a new one
         ok = bool(TOKEN_SHA256) and hmac.compare_digest(hashlib.sha256(tok.encode()).hexdigest(), TOKEN_SHA256)
     else:
-        b = store.business(biz)
-        ok = bool(b) and hmac.compare_digest(store.pin_hash(tok, b["salt"]), b["pin"])
+        ok = False
     if ok:
         bot._use_business(biz)
         return 200
