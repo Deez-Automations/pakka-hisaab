@@ -107,11 +107,11 @@ EL_MAX_CHARS = 450          # per reply
 EL_PER_DAY = 25             # replies per day across the bot (about 10,000 characters a month)
 
 
-def eleven(text: str) -> bytes:
+def eleven(text: str, voice_id: str | None = None) -> bytes:
     import json as _json
     import urllib.request
     req = urllib.request.Request(
-        f"https://api.elevenlabs.io/v1/text-to-speech/{EL_VOICE}?output_format=mp3_44100_128",
+        f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id or EL_VOICE}?output_format=mp3_44100_128",
         data=_json.dumps({"text": text[:EL_MAX_CHARS], "model_id": EL_MODEL}).encode(), method="POST",
         headers={"xi-api-key": EL_KEY, "Content-Type": "application/json", "Accept": "audio/mpeg"})
     with urllib.request.urlopen(req, timeout=30) as r:

@@ -317,6 +317,17 @@ def handler(event, context):
         heard = voice.transcribe(wav, "wav")
         mp3 = voice.speak("Ji, " + heard[:200])
         return {"seconds": round(secs, 1), "wav_bytes": len(wav), "heard": heard, "reply_mp3_bytes": len(mp3)}
+    if "requestContext" not in event and event.get("pakka_job") == "el_samples":  # IAM-only: send to demo owner
+        from . import voice
+        to = store.tg_first("owner", DEMO_BIZ)
+        out = []
+        for vid, label, text in event.get("samples", []):
+            try:
+                tg.send_voice(to, voice.eleven(text, vid), f"ElevenLabs sample: {label}")
+                out.append([label, "ok"])
+            except Exception as ex:
+                out.append([label, str(ex)[:200]])
+        return {"results": out}
     if "requestContext" not in event and event.get("pakka_job") == "voice_samples":  # IAM-only: send to demo owner
         from . import voice
         to = store.tg_first("owner", DEMO_BIZ)
