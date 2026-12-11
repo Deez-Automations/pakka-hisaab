@@ -96,11 +96,40 @@ def speakable(text: str) -> str:
 
 
 VOICE_ID = os.environ.get("PAKKA_VOICE", "Kajal")
-VOICE_ENGINE = os.environ.get("PAKKA_VOICE_ENGINE", "generative")  # generative = most human Polly engine
+VOICE_ENGINE = os.environ.get("PAKKA_VOICE_ENGINE", "neural")  # Polly is the backup voice (Kajal neural)
+
+# ElevenLabs: the main voice when a key is set. Plain HTTPS (no SDK). Free plan: 10,000 credits a month,
+# so replies are capped in length and count per day; anything over the cap uses Polly.
+EL_KEY = os.environ.get("ELEVENLABS_API_KEY", "")
+EL_VOICE = os.environ.get("ELEVENLABS_VOICE_ID", "")
+EL_MODEL = os.environ.get("ELEVENLABS_MODEL", "eleven_v4")
+EL_MAX_CHARS = 450          # per reply
+EL_PER_DAY = 25             # replies per day across the bot (about 10,000 characters a month)
+
+
+def eleven(text: str) -> bytes:
+    import json as _json
+    import urllib.request
+    req = urllib.request.Request(
+        f"https://api.elevenlabs.io/v1/text-to-speech/{EL_VOICE}?output_format=mp3_44100_128",
+        data=_json.dumps({"text": text[:EL_MAX_CHARS], "model_id": EL_MODEL}).encode(), method="POST",
+        headers={"xi-api-key": EL_KEY, "Content-Type": "application/json", "Accept": "audio/mpeg"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        data = r.read(5_000_000)
+    if data[:3] != b"ID3" and data[:2] != b"\xff\xfb" and data[:1] != b"\xff":
+        raise VoiceError("elevenlabs did not return mp3")
+    return data
 
 
 def speak(text: str, voice_id: str | None = None, engine: str | None = None) -> bytes:
     global _polly
+    if EL_KEY and EL_VOICE and not voice_id:
+        from . import store
+        try:
+            if store.rate_ok("elevenlabs", EL_PER_DAY):
+                return eleven(speakable(text))
+        except Exception as ex:  # quota, network, bad voice: never go silent
+            store.add_event("voice_reply_failed", {"by": "system", "error": f"elevenlabs: {str(ex)[:200]}"})
     _polly = _polly or boto3.client("polly", region_name=REGION)
     kw = dict(VoiceId=voice_id or VOICE_ID, LanguageCode="hi-IN", OutputFormat="mp3", Text=speakable(text))
     try:

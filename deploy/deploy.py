@@ -129,12 +129,14 @@ VERIFY_FILE = Path.home() / ".pakka" / "wa-verify-token.txt"
 TWILIO_FILE = Path.home() / ".pakka" / "twilio.env"
 VONAGE_FILE = Path.home() / ".pakka" / "vonage.env"
 TELEGRAM_FILE = Path.home() / ".pakka" / "telegram.env"
+ELEVEN_FILE = Path.home() / ".pakka" / "elevenlabs.env"
 TELEGRAM_GEN = Path.home() / ".pakka" / "telegram-generated.env"
 VONAGE_TOKEN_FILE = Path.home() / ".pakka" / "vonage-webhook-token.txt"
 META_KEYS = ("META_APP_SECRET", "WHATSAPP_PHONE_NUMBER_ID", "WHATSAPP_TOKEN", "OWNER_NUMBER",
              "STAFF_NUMBERS", "DEMO_BUYER_NUMBER", "WA_GRAPH_VERSION",
              "TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_WHATSAPP_FROM",
              "VONAGE_API_KEY", "VONAGE_API_SECRET", "VONAGE_SIGNATURE_SECRET", "VONAGE_WHATSAPP_FROM",
+             "ELEVENLABS_API_KEY", "ELEVENLABS_VOICE_ID", "ELEVENLABS_MODEL",
              "TELEGRAM_BOT_TOKEN", "TELEGRAM_BOT_USERNAME", "TELEGRAM_WEBHOOK_SECRET", "TG_JOIN_OWNER", "TG_JOIN_STAFF", "TG_JOIN_BUYER")
 
 
@@ -150,14 +152,15 @@ def meta_env() -> dict:
         TELEGRAM_GEN.write_text(f"TELEGRAM_WEBHOOK_SECRET={secrets.token_urlsafe(32)}\n"
                                 f"TG_JOIN_OWNER=own{secrets.token_hex(5)}\nTG_JOIN_STAFF=stf{secrets.token_hex(5)}\n"
                                 f"TG_JOIN_BUYER=buy{secrets.token_hex(5)}\n", encoding="utf-8")
-    for f in (META_FILE, TWILIO_FILE, VONAGE_FILE, TELEGRAM_FILE, TELEGRAM_GEN):
+    for f in (META_FILE, TWILIO_FILE, VONAGE_FILE, TELEGRAM_FILE, TELEGRAM_GEN, ELEVEN_FILE):
         if not f.exists():
             continue
         for line in f.read_text(encoding="utf-8").splitlines():
             k, _, v = line.partition("=")
             if k.strip() in META_KEYS and v.strip():
                 out[k.strip()] = v.strip()
-    print("whatsapp settings:", ", ".join(sorted(k for k in out if k not in ("WA_VERIFY_TOKEN", "VONAGE_WEBHOOK_TOKEN", "TELEGRAM_WEBHOOK_SECRET") and not k.startswith("TG_JOIN"))) or "none yet")
+    print("whatsapp settings:", ", ".join(sorted(k for k in out if k not in ("WA_VERIFY_TOKEN", "VONAGE_WEBHOOK_TOKEN", "TELEGRAM_WEBHOOK_SECRET", "ELEVENLABS_API_KEY")
+                                           and not k.startswith("TG_JOIN"))) or "none yet")
     return out
 
 
