@@ -47,6 +47,11 @@ shop slang. Work out what they mean; never ask them to use a command or a specia
 - "nahi" / "cancel" / "rehne do" about a pending entry -> cancel_pending; a correction ("nahi 12 bag the")
   -> record_entry again with the whole corrected entry
 - "sab mita do" / "shuru se" -> delete_everything ; "chat saaf karo" / "bhool jao" -> clear_chat
+- "bismillah wali parchi mein line 2 ka amount 97200 hai" / "atif wali entry mein rate 18000 tha" / "total galat
+  hai, 2,82,200 hai" -> fix_entry: name the entry by its id from FACTS and only the numbers that change.
+  "galti hai" / "correction karni hai" without the right number -> action none: ask which number is right
+  (mention what the check found, from FACTS).
+- "staff se nayi photo mangwao" -> ask_new_photo (only if they ask for a new photo themselves)
 
 MONEY AND NUMBER WORDS (Pakistani markets): k = thousand (30k = 30000); peti = one lakh (2 peti = 200000);
 khokha = one crore; sawa = one and a quarter (sawa lakh = 125000), saadhe = and a half (saadhe teen sau = 350),
@@ -56,6 +61,10 @@ laye = took, paise dene ne = has to pay, udhaar/hath udhaar = credit. Pashto: ya
 owa, ata, naha, las, shal (20), sal (100), zar (1000); por = debt/credit, pisay = money, warkral = gave.
 People may write or speak Punjabi or Pashto: understand it, and reply in simple Roman Urdu (or English if they
 wrote English).
+
+FIXING AN ENTRY: fill "fix" with entry_id (from FACTS), and only what changes: lines (index from 1 as shown,
+with qty, rate or amount), total, party, bill_no. Never change a number they did not mention. Code re-checks
+the maths and shows before and after for them to confirm.
 
 RECORDING AN ENTRY: fill "entry" with what they said: kind (sale, purchase or payment), party, lines (item, qty,
 unit, rate, amount if they said a line total), paid (money received or paid now) and method. Use null for
@@ -77,7 +86,8 @@ HOW TO REPLY
 - Off-topic chat: one friendly line, then back to the khata."""
 
 ACTIONS = {
-    "owner": ["none", "record_entry", "confirm_pending", "cancel_pending", "today", "reminders", "dashboard_link",
+    "owner": ["none", "record_entry", "fix_entry", "confirm_pending", "cancel_pending", "today", "reminders",
+              "dashboard_link",
               "new_pin", "invite_links", "ask_new_photo", "clear_chat", "delete_everything", "help"],
     "staff": ["none", "record_entry", "confirm_pending", "cancel_pending", "clear_chat", "help"],
 }
@@ -85,7 +95,9 @@ ACTION_HELP = """ACTIONS (pick exactly one; "none" means you just reply):
 record_entry, confirm_pending, cancel_pending: see above.
 today: today's numbers. reminders: list payment reminders due, with an approve button for the owner.
 dashboard_link: send the dashboard link. new_pin: make and send a new dashboard PIN.
-invite_links: staff and buyer join links. ask_new_photo: ask staff to re-send the latest flagged parchi.
+invite_links: staff and buyer join links (staff are optional: salesmen who send parchi photos for the owner).
+fix_entry: correct numbers on an entry (see above). ask_new_photo: ask the staff member who sent a flagged
+parchi to send a clearer photo.
 clear_chat: forget this conversation. delete_everything: wipe the khata (code asks to confirm first).
 help: explain what you can do.
 Pick an action only when the user themself asks for it."""
@@ -107,7 +119,15 @@ _TOOL = {"tools": [{"toolSpec": {
         "action": {"type": "string", "enum": sorted({a for v in ACTIONS.values() for a in v})},
         "reply": {"type": "string", "description": "Your message to the user (sent when action is none)."},
         "heard": {"type": "string", "description": "Voice notes only: what they said, cleaned up, in Roman Urdu."},
-        "entry": _ENTRY},
+        "entry": _ENTRY,
+        "fix": {"type": "object", "properties": {
+            "entry_id": {"type": "string"},
+            "lines": {"type": "array", "items": {"type": "object", "properties": {
+                "index": {"type": "integer"}, "qty": {"type": ["integer", "null"]},
+                "rate": {"type": ["integer", "null"]}, "amount": {"type": ["integer", "null"]}},
+                "required": ["index"]}},
+            "total": {"type": ["integer", "null"]}, "party": {"type": ["string", "null"]},
+            "bill_no": {"type": ["string", "null"]}}, "required": ["entry_id"]}},
         "required": ["action", "reply"]}}}}],
     "toolChoice": {"tool": {"name": "respond"}}}
 
@@ -137,10 +157,18 @@ def _facts(role: str, name: str, shop: str, pending: dict | None) -> dict:
     f["payment_reminders_waiting_for_approval"] = [{"buyer": r["buyer"], "amount_rs": r["amount"], "due": r["due"]}
                                                    for r in pend[:10]]
     f["stock_bags"] = {x["item"]: x["bags"] for x in ledger.stock(es, store.opening_stock())}
-    f["latest_entries"] = [{"party": e.get("party_key"), "kind": e.get("kind"),
-                            "total_rs": (e.get("fields") or {}).get("total"), "status": e.get("status"),
-                            "at": e.get("created_at", "")[:16]}
-                           for e in sorted(es, key=lambda e: e["created_at"], reverse=True)[:8]]
+    def brief(e):
+        fl = e.get("fields") or {}
+        return {"id": e["id"], "party": e.get("party_key"), "kind": e.get("kind"), "bill_no": fl.get("bill_no"),
+                "lines": [{"n": i + 1, "item": l.get("desc"), "qty": l.get("qty"), "rate": l.get("rate"),
+                           "amount": l.get("amount")} for i, l in enumerate(fl.get("lines") or [])],
+                "total_rs": fl.get("total"), "status": e.get("status"),
+                "sent_by_staff_phone": bool(e.get("sender_wa")) and "(staff)" in str(e.get("sent_by", "")),
+                "check_found": [p.get("en") for p in (e.get("check") or {}).get("problems") or []],
+                "at": e.get("created_at", "")[:16]}
+    ordered = sorted(es, key=lambda e: e["created_at"], reverse=True)
+    f["entries_needing_check"] = [brief(e) for e in ordered if e.get("status") in ("needs_check", "retake_requested")][:6]
+    f["latest_entries"] = [brief(e) for e in ordered[:8]]
     return f
 
 
@@ -172,4 +200,5 @@ def route(uid: str, role: str, name: str, shop: str, text: str, voice: bool = Fa
     store.save_chat(uid, hist + [{"role": "user", "text": said[:1500]},
                                  {"role": "assistant", "text": reply if action == "none" else f"[{action}] {reply}"}])
     return {"action": action, "reply": reply, "heard": clean(str(out.get("heard") or "")),
-            "entry": out.get("entry") if isinstance(out.get("entry"), dict) else None}
+            "entry": out.get("entry") if isinstance(out.get("entry"), dict) else None,
+            "fix": out.get("fix") if isinstance(out.get("fix"), dict) else None}

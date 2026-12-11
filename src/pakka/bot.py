@@ -18,6 +18,7 @@ Rules
 
 from __future__ import annotations
 
+import json
 import os
 import re
 
@@ -48,8 +49,9 @@ HELP_STAFF = ("Hi, I'm Ayesha, the khata assistant for {shop} (I'm an AI assista
 HELP_OWNER = ("Hi, I'm Ayesha, your khata assistant (an AI assistant).\n"
               "Your staff send me parchi photos; I check the maths and book them. I only bother you when "
               "something doesn't add up.\n"
-              "Just tell me what you need in your own words: today's numbers, payment reminders, a new "
-              "dashboard PIN, join links for your staff, or anything about your khata.\n"
+              "Send me parchi photos yourself, or just tell me a sale or payment in your own words. If you have "
+              "salesmen, I can give you a staff link so their parchi photos come straight into your khata.\n"
+              "Ask me anything: today's numbers, who owes what, a correction, reminders, a new dashboard PIN.\n"
               "Dashboard: {url}")
 RETAKE_TIPS = "Please send a new photo: parchi flat on a table, good light, whole parchi in the frame, no shadow."
 
@@ -279,8 +281,9 @@ def handle_message(m: dict, names: dict, url: str, process_photo, resolve) -> No
             f = e.get("fields") or {}
             _safe_send(T.send_buttons, owner(),
                        f"Check needed: {e.get('party_key') or 'a parchi'} from {label}, total {rs(f.get('total'))}.\n"
-                       f"{_problem_lines(e)}\nFix it on the dashboard: {dash_url()}#check",
-                       [(f"retake:{e['id']}", "Ask new photo")])
+                       f"{_problem_lines(e)}\nReply with the right number and I'll fix it, or ask {label.split(' (')[0]} "
+                       f"for a clearer photo. Dashboard: {dash_url()}#check",
+                       [(f"retake:{e['id']}", f"Ask {label.split(' (')[0][:12]} again")])
         return
 
     bid = ""
@@ -399,7 +402,15 @@ def _understand(sender: str, who: str, label: str, text: str, spoken: bool) -> N
         _do(sender, who, "help")
         return
     action, heard = res["action"], (res["heard"] if spoken else "")
-    if action == "record_entry":
+    if action == "fix_entry":
+        built = _build_fix(res.get("fix") or {})
+        if isinstance(built, str):
+            _say(sender, built, spoken, heard=heard)
+            return
+        store.put_pending(sender, built)
+        _say(sender, built["readback"], spoken, [("entry:save", "Save fix"), ("entry:cancel", "Cancel")], heard,
+             speech=built["spoken"])
+    elif action == "record_entry":
         built = _build_entry(res.get("entry") or {})
         if isinstance(built, str):  # something needed is missing: ask for just that
             _say(sender, built, spoken, heard=heard)
@@ -493,6 +504,45 @@ def _build_entry(en: dict) -> dict | str:
             "readback": "Ye entry save karun?\n\n" + _card(f, party, kind, udh), "spoken": spoken}
 
 
+def _build_fix(fx: dict) -> dict | str:
+    """Owner's correction -> patch for app.resolve. Code applies it to a copy and re-checks the maths first."""
+    from .checks import check_parchi
+    e = store.get_entry(str(fx.get("entry_id") or ""))
+    if not e:
+        return "Kaunsi entry theek karni hai? Party ka naam ya bill number bata dein."
+    f = json.loads(json.dumps(e.get("fields") or {}))
+    lines = f.get("lines") or []
+    patch: dict = {}
+    for ch in fx.get("lines") or []:
+        i = (_int(ch.get("index")) or 0) - 1
+        if not 0 <= i < len(lines):
+            return f"Is parchi mein {len(lines)} lines hain. Kaunsi line?"
+        for k in ("qty", "rate", "amount"):
+            if _int(ch.get(k)) is not None:
+                lines[i][k] = _int(ch.get(k))
+        if lines[i].get("qty") is not None and lines[i].get("rate") is not None and _int(ch.get("amount")) is None \
+                and (_int(ch.get("qty")) is not None or _int(ch.get("rate")) is not None):
+            lines[i]["amount"] = lines[i]["qty"] * lines[i]["rate"]  # qty or rate changed: code recomputes the line
+    if fx.get("lines"):
+        patch["lines"] = [{k: l.get(k) for k in ("qty", "rate", "amount")} for l in lines]
+    for k in ("total", "party", "bill_no"):
+        if fx.get(k) not in (None, ""):
+            patch[k] = _int(fx[k]) if k == "total" else str(fx[k])[:60]
+            f[k] = patch[k]
+    if not patch:
+        return "Kya theek karna hai? Sahi number bata dein."
+    f["lines"] = lines
+    v = check_parchi(f)
+    before = _card(e.get("fields") or {}, e.get("party_key") or "", e.get("kind", "sale"))
+    after = _card(f, patch.get("party") or e.get("party_key") or "", e.get("kind", "sale"))
+    verdict = ("Ab hisaab match karta hai." if v.status != "FAILED" else
+               "Hisaab ab bhi match nahi karta:\n" + "\n".join(f"- {x.detail}" for x in v.failures))
+    return {"fix": True, "entry_id": e["id"], "patch": patch,
+            "summary": {"fixing": e.get("party_key"), "patch": patch},
+            "readback": f"Pehle:\n{before}\n\nBaad mein:\n{after}\n\n{verdict}\nYe correction save karun?",
+            "spoken": f"{_speak_name(e.get('party_key') or '')} wali entry. {verdict.splitlines()[0]} Save kar doon?"}
+
+
 def _save_pending(sender: str, label: str, spoken: bool, heard: str = "") -> None:
     p = store.get_pending(sender)
     if not p:
@@ -500,6 +550,13 @@ def _save_pending(sender: str, label: str, spoken: bool, heard: str = "") -> Non
         return
     store.clear_pending(sender)
     from . import app  # already loaded (app imports bot)
+    if p.get("fix"):
+        e = app.resolve(p["entry_id"], "accept", p["patch"], f"{label} (chat)")
+        done = "Correction save ho gayi. Hisaab ab match karta hai." if e["status"] == "resolved" else \
+            "Correction save ho gayi, lekin hisaab ab bhi match nahi karta. Dashboard par dekh lein."
+        _say(sender, done + "\n\n" + _card(e["fields"], e.get("party_key") or "", e.get("kind", "sale")), spoken,
+             heard=heard, speech=done)
+        return
     e = app.book_told(p["fields"], p["kind"], label, sender, f"{CHANNEL} {'voice' if spoken else 'chat'}")
     warn = "".join(f"\nNote: {w}" for w in e.get("warnings") or [])
     card = _card(e["fields"], e.get("party_key") or "", e["kind"], ledger.entry_udhaar(e) if e["kind"] == "sale" else None,
@@ -545,10 +602,15 @@ def _do(sender: str, who: str, action: str) -> None:
         flagged = sorted((e for e in store.entries() if e.get("status") == "needs_check"),
                          key=lambda e: e["created_at"], reverse=True)
         if not flagged:
-            _safe_send(T.send_text, sender, "There is no flagged parchi right now.")
+            _safe_send(T.send_text, sender, "Abhi koi parchi check ke liye ruki hui nahi hai.")
+        elif not (flagged[0].get("sender_wa") and flagged[0]["sender_wa"] != sender):
+            _safe_send(T.send_text, sender, f"{flagged[0].get('party_key') or 'Ye'} parchi kisi staff ne nahi bheji, "
+                                            "is liye nayi photo kis se mangwaun? Mujhe sahi number bata dein, main "
+                                            "theek kar deti hoon. Ya khud nayi photo bhej dein.")
         else:
-            _safe_send(T.send_buttons, sender, f"Ask staff for a new photo of the {flagged[0].get('party_key') or ''} "
-                                               f"parchi?", [(f"retake:{flagged[0]['id']}", "Ask new photo")])
+            _safe_send(T.send_buttons, sender, f"{flagged[0].get('sent_by') or 'Staff'} se {flagged[0].get('party_key') or ''}"
+                                               f" parchi ki nayi photo mangwaun?",
+                       [(f"retake:{flagged[0]['id']}", "Haan, mangwao")])
     elif action == "delete_everything":
         what = ("reset the demo khata to fresh DEMO DATA" if store.BIZ == DEMO_BIZ
                 else "delete every parchi, payment and reminder in your khata")
