@@ -139,3 +139,20 @@ def style_memory() -> dict[str, str]:
 
 def learn(term: str, means: str) -> None:
     _table.put_item(Item={"pk": PK, "sk": f"STYLE#{term.lower()}", "means": means})
+
+
+# ---------- Telegram phones (role from a secret join link) ----------
+
+def tg_set_role(uid: str, role: str, name: str) -> None:
+    _table.put_item(Item={"pk": PK, "sk": f"TGUSER#{uid}", "role": role, "name": name[:40], "at": now_iso()})
+
+
+def tg_role(uid: str) -> str | None:
+    it = _table.get_item(Key={"pk": PK, "sk": f"TGUSER#{uid}"}).get("Item")
+    return it.get("role") if it else None
+
+
+def tg_first(role: str) -> str | None:
+    """Most recently joined phone with this role (the demo has one owner and one buyer)."""
+    hits = [i for i in _query("TGUSER#") if i.get("role") == role]
+    return max(hits, key=lambda i: i["at"])["sk"].split("#", 1)[1] if hits else None

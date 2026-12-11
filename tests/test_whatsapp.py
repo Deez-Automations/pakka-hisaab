@@ -163,3 +163,38 @@ class Vonage(unittest.TestCase):
             vg.download_media("http://api-us.nexmo.com/v3/media/x")
         self.assertEqual(vg._sniff(b"\xff\xd8\xff\xe0rest"), "jpeg")
         self.assertIsNone(vg._sniff(b"<html>"))
+
+
+class Telegram(unittest.TestCase):
+    def test_secret_header(self):
+        from pakka import telegram_tg as tg
+        self.assertTrue(tg.valid_secret("s3cret", "s3cret"))
+        self.assertFalse(tg.valid_secret("guess", "s3cret"))
+        self.assertFalse(tg.valid_secret(None, "s3cret"))
+        self.assertFalse(tg.valid_secret("", ""))
+
+    def test_unsigned_post_rejected(self):
+        ev = {"requestContext": {"http": {"method": "POST"}, "domainName": "example.test"}, "rawPath": "/telegram",
+              "headers": {}, "body": "{}"}
+        self.assertEqual(app.handler(ev, None)["statusCode"], 401)
+
+    def test_join_codes(self):
+        from pakka import telegram_tg as tg
+        join = {"owner": "own123", "staff": "stf456", "buyer": ""}
+        self.assertEqual(tg.join_role("own123", join), "owner")
+        self.assertEqual(tg.join_role(" stf456 ", join), "staff")
+        self.assertIsNone(tg.join_role("", join))
+        self.assertIsNone(tg.join_role("own12", join))
+
+    def test_to_message(self):
+        from pakka import telegram_tg as tg
+        up = {"update_id": 7, "message": {"chat": {"type": "private", "id": 42}, "from": {"id": 42, "first_name": "Bilal"},
+              "caption": "purchase", "photo": [{"file_id": "small", "file_size": 10}, {"file_id": "big", "file_size": 900}]}}
+        m, names, cq = tg.to_message(up)
+        self.assertEqual((m["from"], m["id"], m["type"], m["image"]["id"], m["image"]["caption"]),
+                         ("42", "tg-7", "image", "big", "purchase"))
+        self.assertEqual((names, cq), ({"42": "Bilal"}, None))
+        m, _, cq = tg.to_message({"update_id": 8, "callback_query": {"id": "c1", "from": {"id": 42}, "data": "remind:approve"}})
+        self.assertEqual((m["interactive"]["button_reply"]["id"], cq), ("remind:approve", "c1"))
+        m, _, _ = tg.to_message({"update_id": 9, "message": {"chat": {"type": "group"}, "from": {"id": 1}, "text": "hi"}})
+        self.assertIsNone(m)

@@ -16,10 +16,13 @@ from __future__ import annotations
 
 import os
 
-from . import ledger, store, twilio_wa, vonage_wa, whatsapp as wa
+from . import ledger, store, telegram_tg as tg, twilio_wa, vonage_wa, whatsapp as wa
 
-# Transport: Vonage sandbox, then Twilio sandbox (neither needs Facebook), else Meta Cloud API.
-T = vonage_wa if vonage_wa.configured() else twilio_wa if twilio_wa.configured() else wa
+# Transport: Telegram (no SMS sign-up), then Vonage / Twilio sandboxes, else Meta Cloud API.
+T = (tg if tg.configured() else vonage_wa if vonage_wa.configured()
+     else twilio_wa if twilio_wa.configured() else wa)
+TG = T is tg
+CHANNEL = "Telegram" if TG else "WhatsApp"
 
 OWNER = wa.digits(os.environ.get("OWNER_NUMBER"))
 STAFF = {wa.digits(x) for x in os.environ.get("STAFF_NUMBERS", "").split(",") if wa.digits(x)}
@@ -40,12 +43,44 @@ def rs(n) -> str:
     return "-" if n is None else f"Rs {int(n):,}"
 
 
+def owner() -> str:
+    return (store.tg_first("owner") or "") if TG else OWNER
+
+
+def buyer() -> str:
+    return (store.tg_first("buyer") or "") if TG else DEMO_BUYER
+
+
 def role(number: str) -> str | None:
+    if TG:  # Telegram: roles come from secret join links, stored in DynamoDB
+        r = store.tg_role(number)
+        return r if r in ("owner", "staff") else None
     if OWNER and number == OWNER:
         return "owner"
     if number in STAFF:
         return "staff"
     return None
+
+
+def _tg_join(sender: str, code: str, name: str) -> None:
+    lock = "tg" + sender
+    if store.auth_locked(lock):
+        _safe_send(T.send_text, sender, "Too many wrong join codes. Try again in 15 minutes.")
+        return
+    r = tg.join_role(code)
+    if not r:
+        if code:
+            store.record_auth_fail(lock)
+        _safe_send(T.send_text, sender, f"Hi, I am Ayesha, a khata assistant bot for {SHOP}. "
+                                        "This is a private demo. Ask the shop owner for a join link.")
+        return
+    store.tg_set_role(sender, r, name or r)
+    store.add_event("phone_joined", {"by": f"{name or 'Someone'} ({r})", "role": r})
+    if r == "buyer":
+        _safe_send(T.send_text, sender, f"You are set up as a demo buyer of {SHOP}. Payment reminders will come "
+                                        "here, and only after the owner approves them. (Ayesha, a bot)")
+    else:
+        _safe_send(T.send_text, sender, (HELP_OWNER if r == "owner" else HELP_STAFF).format(shop=SHOP, url=_URL[0]))
 
 
 def kind_from_caption(caption: str | None) -> str:
@@ -107,8 +142,18 @@ def handle_webhook(payload: dict, dashboard_url: str, process_photo, resolve) ->
                 handle_message(m, names, dashboard_url, process_photo, resolve)
 
 
+_URL = [""]
+
+
 def handle_message(m: dict, names: dict, url: str, process_photo, resolve) -> None:
     sender = wa.digits(m.get("from"))
+    _URL[0] = url
+    if TG and m.get("type") == "text":
+        body = ((m.get("text") or {}).get("body") or "").strip()
+        if body.startswith("/start"):
+            if store.claim_message(str(m.get("id"))):
+                _tg_join(sender, body[6:].strip(), names.get(sender) or "")
+            return
     who = role(sender)
     if who is None:
         return  # unknown number: ignore, store nothing
@@ -131,9 +176,9 @@ def handle_message(m: dict, names: dict, url: str, process_photo, resolve) -> No
             _safe_send(T.send_text, sender, "I could not read this parchi clearly. " + RETAKE_TIPS)
             return
         _safe_send(T.send_text, sender, receipt(e))
-        if e["status"] == "needs_check" and OWNER and who != "owner":
+        if e["status"] == "needs_check" and owner() and who != "owner":
             f = e.get("fields") or {}
-            _safe_send(T.send_buttons, OWNER,
+            _safe_send(T.send_buttons, owner(),
                        f"Check needed: {e.get('party_key') or 'a parchi'} from {label}, total {rs(f.get('total'))}.\n"
                        f"{_problem_lines(e)}\nFix it on the dashboard: {url}#check",
                        [(f"retake:{e['id']}", "Ask new photo")])
@@ -154,20 +199,20 @@ def handle_message(m: dict, names: dict, url: str, process_photo, resolve) -> No
         if bid.startswith("retake:"):
             e = store.get_entry(bid.split(":", 1)[1]) if bid != "retake:none" else None
             if not e:
-                _safe_send(T.send_text, OWNER, "There is no flagged parchi right now.")
+                _safe_send(T.send_text, owner(), "There is no flagged parchi right now.")
             else:
                 resolve(e["id"], "retake", {}, "Owner")
                 if e.get("sender_wa"):
                     _safe_send(T.send_text, e["sender_wa"],
                                f"Owner asked for a new photo of the {e.get('party_key') or ''} parchi. " + RETAKE_TIPS)
-                _safe_send(T.send_text, OWNER, "Done. I asked staff for a new photo.")
+                _safe_send(T.send_text, owner(), "Done. I asked staff for a new photo.")
         elif bid == "remind:approve":
             n = send_reminders(approved_by="Owner")
-            _safe_send(T.send_text, OWNER, f"Done. {n} reminder(s) sent.")
+            _safe_send(T.send_text, owner(), f"Done. {n} reminder(s) sent.")
         return
 
     if mtype == "text":
-        text = ((m.get("text") or {}).get("body") or "").strip().lower()
+        text = ((m.get("text") or {}).get("body") or "").strip().lower().lstrip("/")  # Telegram menu: /today
         if who == "owner" and text in ("today", "aaj", "summary"):
             s = ledger.summary(store.entries())
             _safe_send(T.send_text, sender,
@@ -204,10 +249,10 @@ def send_reminders(approved_by: str, keys: list[str] | None = None) -> int:
     pending = [r for r in ledger.due_reminders(store.entries(), store.sent_reminders()) if not r["sent"]]
     if keys is not None:
         pending = [r for r in pending if r["key"] in set(keys)]
-    sent = 0
+    sent, b, o = 0, buyer(), owner()
     for r in pending[:50]:
-        to = DEMO_BUYER or OWNER
-        text = reminder_text(r) if DEMO_BUYER else f"[Preview, would go to {r['buyer']}]\n{reminder_text(r)}"
+        to = b or o
+        text = reminder_text(r) if b else f"[Preview, would go to {r['buyer']}]\n{reminder_text(r)}"
         if T.configured() and to and _safe_send(T.send_text, to, text):
             sent += 1
         store.mark_reminder(r["key"], approved_by)

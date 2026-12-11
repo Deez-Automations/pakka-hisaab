@@ -1,0 +1,144 @@
+"""Telegram Bot API transport: same interface as whatsapp.py.
+
+Why Telegram for the live demo: every WhatsApp provider (Meta, Twilio, Vonage) needs an SMS
+code at sign-up, and those codes do not reach our +92 numbers. The WhatsApp connectors stay
+in the repo; Telegram runs the SAME bot code with no sign-up.
+
+Identity: Telegram gives a numeric user id, not a phone number. Phones join a role by opening
+a secret join link (t.me/<bot>?start=<code>); the role is stored in DynamoDB (TGUSER# items).
+
+Security
+- Webhook requests must carry X-Telegram-Bot-Api-Secret-Token (set by us in setWebhook).
+- Join codes are random, compared in constant time; wrong codes count toward a lockout.
+- Files are fetched only from api.telegram.org; the bot token never appears in errors or logs.
+"""
+
+from __future__ import annotations
+
+import hmac
+import json
+import os
+import urllib.error
+import urllib.request
+
+from .whatsapp import WhatsAppError, digits
+
+TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+WEBHOOK_SECRET = os.environ.get("TELEGRAM_WEBHOOK_SECRET", "")
+JOIN = {"owner": os.environ.get("TG_JOIN_OWNER", ""), "staff": os.environ.get("TG_JOIN_STAFF", ""),
+        "buyer": os.environ.get("TG_JOIN_BUYER", "")}
+API = "https://api.telegram.org"
+MAX_MEDIA = 8_000_000
+
+
+def configured() -> bool:
+    return bool(TOKEN and WEBHOOK_SECRET)
+
+
+def valid_secret(header: str | None, secret: str | None = None) -> bool:
+    secret = WEBHOOK_SECRET if secret is None else secret
+    return bool(secret and header) and hmac.compare_digest(header.encode(), secret.encode())
+
+
+def join_role(code: str, join: dict | None = None) -> str | None:
+    """Which role a /start code grants (owner/staff/buyer), or None."""
+    code = (code or "").strip()
+    for role, want in (join or JOIN).items():
+        if want and code and hmac.compare_digest(code.encode(), want.encode()):
+            return role
+    return None
+
+
+def _clean(s: str) -> str:
+    return s.replace(TOKEN, "<token>") if TOKEN else s
+
+
+def _call(method: str, payload: dict, timeout: int = 20) -> dict:
+    req = urllib.request.Request(f"{API}/bot{TOKEN}/{method}", data=json.dumps(payload).encode(), method="POST",
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            out = json.loads(r.read(1_000_000))
+    except urllib.error.HTTPError as e:
+        raise WhatsAppError(_clean(f"telegram {method} {e.code}: {e.read(500).decode('utf-8', 'replace')}")) from None
+    except urllib.error.URLError as e:
+        raise WhatsAppError(_clean(f"telegram {method}: {e.reason}")) from None
+    if not out.get("ok"):
+        raise WhatsAppError(_clean(f"telegram {method}: {out.get('description', 'failed')}"))
+    return out.get("result") or {}
+
+
+def to_message(update: dict) -> tuple[dict | None, dict, str | None]:
+    """Telegram update -> (message in the shape bot.py handles, {id: name}, callback_query_id)."""
+    if update.get("callback_query"):
+        cq = update["callback_query"]
+        uid = digits(str((cq.get("from") or {}).get("id", "")))
+        m = {"from": uid, "id": f"tg-{update.get('update_id')}", "type": "interactive",
+             "interactive": {"button_reply": {"id": str(cq.get("data", ""))}}}
+        return m, {uid: (cq.get("from") or {}).get("first_name", "")[:40]}, cq.get("id")
+    msg = update.get("message")
+    if not msg or (msg.get("chat") or {}).get("type") != "private":
+        return None, {}, None  # only private chats; groups/channels ignored
+    frm = msg.get("from") or {}
+    uid = digits(str(frm.get("id", "")))
+    m: dict = {"from": uid, "id": f"tg-{update.get('update_id')}"}
+    doc = msg.get("document") or {}
+    if msg.get("photo"):
+        best = max(msg["photo"], key=lambda p: p.get("file_size") or p.get("width", 0) * p.get("height", 0))
+        m["type"], m["image"] = "image", {"id": best.get("file_id", ""), "caption": msg.get("caption") or ""}
+    elif doc and str(doc.get("mime_type", "")).startswith("image/"):
+        m["type"], m["image"] = "image", {"id": doc.get("file_id", ""), "caption": msg.get("caption") or ""}
+    elif msg.get("voice") or msg.get("audio"):
+        m["type"] = "audio"
+    elif "text" in msg:
+        m["type"], m["text"] = "text", {"body": msg["text"]}
+    else:
+        m["type"] = "other"
+    name = " ".join(x for x in (frm.get("first_name"), frm.get("last_name")) if x)[:40]
+    return m, {uid: name}, None
+
+
+def _sniff(data: bytes) -> str | None:
+    if data[:3] == b"\xff\xd8\xff":
+        return "jpeg"
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "png"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "webp"
+    return None
+
+
+def download_media(file_id: str) -> tuple[bytes, str]:
+    info = _call("getFile", {"file_id": file_id})
+    path = str(info.get("file_path", ""))
+    if not path or ".." in path or int(info.get("file_size") or 0) > MAX_MEDIA:
+        raise WhatsAppError("file not available or too large")
+    try:
+        with urllib.request.urlopen(f"{API}/file/bot{TOKEN}/{path}", timeout=30) as r:
+            data = r.read(MAX_MEDIA + 1)
+    except urllib.error.URLError:
+        raise WhatsAppError("telegram file download failed") from None
+    if len(data) > MAX_MEDIA:
+        raise WhatsAppError("media too large")
+    fmt = _sniff(data)
+    if not fmt:
+        raise WhatsAppError("unsupported media type")
+    return data, fmt
+
+
+def send_text(to: str, text: str) -> dict:
+    return _call("sendMessage", {"chat_id": int(digits(to)), "text": text[:4000],
+                                 "link_preview_options": {"is_disabled": True}})
+
+
+def send_buttons(to: str, text: str, buttons: list[tuple[str, str]]) -> dict:
+    kb = [[{"text": title, "callback_data": bid[:64]}] for bid, title in buttons[:3]]
+    return _call("sendMessage", {"chat_id": int(digits(to)), "text": text[:4000],
+                                 "reply_markup": {"inline_keyboard": kb}, "link_preview_options": {"is_disabled": True}})
+
+
+def answer_callback(cq_id: str) -> None:
+    try:
+        _call("answerCallbackQuery", {"callback_query_id": cq_id}, timeout=5)
+    except WhatsAppError:
+        pass  # only stops the button spinner; never block the update on it

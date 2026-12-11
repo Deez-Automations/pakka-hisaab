@@ -27,6 +27,8 @@ def main() -> int:
         r = t.query(**kw)
         with t.batch_writer() as bw:
             for it in r["Items"]:
+                if it["sk"].startswith("TGUSER#"):
+                    continue  # keep phones that joined the Telegram bot
                 bw.delete_item(Key={"pk": it["pk"], "sk": it["sk"]})
                 n += 1
         if "LastEvaluatedKey" not in r:

@@ -10,6 +10,7 @@ Routes
   POST /webhook               WhatsApp messages via Meta (signature-checked, then processed async)
   POST /twilio                WhatsApp messages via Twilio sandbox (signature-checked, async)
   POST /vonage/<token>        WhatsApp messages via Vonage sandbox (secret path + signed JWT if sent, async)
+  POST /telegram              Telegram bot updates (secret-token header, async)
 
 Parchi photos arrive ONLY through WhatsApp (webhook). The dashboard is where the owner looks,
 fixes flagged parchis and approves reminders. DEMO DATA is loaded with deploy/seed_demo.py.
@@ -30,7 +31,7 @@ import urllib.parse
 from datetime import timedelta
 from pathlib import Path
 
-from . import bot, ledger, store, twilio_wa as tw, vonage_wa as vg, whatsapp as wa
+from . import bot, ledger, store, telegram_tg as tg, twilio_wa as tw, vonage_wa as vg, whatsapp as wa
 from .checks import FAILED, UNVERIFIABLE, VERIFIED, check_parchi
 from .reader import read_with_ladder
 
@@ -105,7 +106,7 @@ def process_photo(data: bytes, fmt: str, kind: str, sender: str, msg_id: str | N
     created = store.now_iso()
     e = {
         "id": eid, "created_at": created, "kind": kind, "sent_by": sender, "photo": photo_key,
-        "via": "WhatsApp" if sender_wa else "dashboard", "sender_wa": sender_wa,
+        "via": bot.CHANNEL if sender_wa else "dashboard", "sender_wa": sender_wa,
         "fields": f, "original": f, "party_key": party, "known_party": known_party,
         "verdict": v.status, "check": _verdict_payload(v), "disagree": res["disagree"],
         "models": [r.get("model", "") for r in res["reads"]], "reads": len(res["reads"]),
@@ -166,6 +167,7 @@ def state() -> dict:
         out_entries.append(x)
     return {
         "demo": True,
+        "channel": bot.CHANNEL,
         "now": ledger.now_pkt().isoformat(timespec="minutes"),
         "summary": ledger.summary(es),
         "entries": out_entries,
@@ -207,7 +209,7 @@ def seed() -> dict:
         else:
             at = now - timedelta(hours=hour)
         e = {"id": store.new_id(), "created_at": at.isoformat(timespec="seconds"), "kind": kind,
-             "sent_by": by, "via": "WhatsApp", "photo": None, "fields": f, "original": f, "party_key": party,
+             "sent_by": by, "via": bot.CHANNEL, "photo": None, "fields": f, "original": f, "party_key": party,
              "known_party": True, "verdict": v.status, "check": _verdict_payload(v), "disagree": [], "models": [],
              "reads": 1, "warnings": [], "status": "needs_check" if v.status == "FAILED" else "booked",
              "demo_seed": True,
@@ -245,7 +247,7 @@ def handler(event, context):
     if "requestContext" not in event and event.get("pakka_job") == "wa_inbound":
         bot.handle_webhook(event["payload"], event.get("url", ""), process_photo, resolve)
         return {"ok": True}
-    if "requestContext" not in event and event.get("pakka_job") in ("tw_inbound", "vg_inbound"):
+    if "requestContext" not in event and event.get("pakka_job") in ("tw_inbound", "vg_inbound", "tg_inbound"):
         bot.handle_message(event["message"], event.get("names") or {}, event.get("url", ""), process_photo, resolve)
         return {"ok": True}
     method = event.get("requestContext", {}).get("http", {}).get("method", "GET")
@@ -263,6 +265,16 @@ def handler(event, context):
             _async({"pakka_job": "tw_inbound", "message": msg, "url": _dashboard_url(event),
                     "names": {msg["from"]: params.get("ProfileName", "")[:40]}})
             return _resp(200, '<?xml version="1.0" encoding="UTF-8"?><Response></Response>', "text/xml")
+        if path == "/telegram" and method == "POST":
+            sec = {k.lower(): v for k, v in (event.get("headers") or {}).items()}.get("x-telegram-bot-api-secret-token")
+            if not tg.valid_secret(sec):
+                return _resp(401, {"error": "bad secret"})
+            msg, names, cq = tg.to_message(json.loads(_raw(event) or b"{}"))
+            if cq:
+                tg.answer_callback(cq)
+            if msg and msg["from"]:
+                _async({"pakka_job": "tg_inbound", "message": msg, "url": _dashboard_url(event), "names": names})
+            return _resp(200, {"ok": True})
         if path.startswith("/vonage/") and method == "POST":
             if not vg.path_ok(path):
                 return _resp(404, {"error": "not found"})

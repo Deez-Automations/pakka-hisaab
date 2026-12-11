@@ -246,7 +246,7 @@ function entryRow(e){
 function vToday(){
   const s=S.summary,rem=S.reminders.filter(r=>!r.sent),done=S.reminders.filter(r=>r.sent);
   const todays=S.entries.filter(e=>new Date(e.created_at).toDateString()===new Date(S.now).toDateString());
-  $("#main").innerHTML=`<h1>Today</h1><p class="sub"><span class="live"><i></i>Live from WhatsApp</span> &middot; updated <span id="liveAt">${t(S.now)}</span></p>
+  $("#main").innerHTML=`<h1>Today</h1><p class="sub"><span class="live"><i></i>Live from ${esc(S.channel||"WhatsApp")}</span> &middot; updated <span id="liveAt">${t(S.now)}</span></p>
   <div class="stats">
     <div class="card stat"><div class="k">Sales today</div><div class="v num">${rs(s.sales)}</div></div>
     <div class="card stat red"><div class="k">Credit given</div><div class="v num">${rs(s.udhaar)}</div></div>
@@ -261,17 +261,19 @@ function vToday(){
   </section>
   <section class="card"><div class="head"><h2>Today's parchis</h2><span class="spacer"></span><button class="btn" data-csv>${ICON.dl}Download CSV</button></div>
    <p class="sub" style="margin:0 0 8px">End-of-day khata file for your accounting software. No re-typing at night.</p>
-   ${todays.length?`<ul class="list">${todays.map(entryRow).join("")}</ul>`:'<p class="empty">No parchis yet today. They appear here as soon as staff send a photo on WhatsApp.</p>'}
+   ${todays.length?`<ul class="list">${todays.map(entryRow).join("")}</ul>`:'<p class="empty">No parchis yet today. They appear here as soon as staff send a photo on '+esc(S.channel||"WhatsApp")+'.</p>'}
   </section>
   <section class="card"><h2 style="margin-bottom:8px">Activity</h2><ul class="list">${S.events.filter(ev=>ev.kind!=="demo_seeded").sort((a,b)=>a.at<b.at?1:-1).slice(0,8).map(ev=>`<li class="item plain"><div><div>${esc(evText(ev))}</div><div class="meta">${t(ev.at)}${ev.by&&ev.by!=="system"?" &middot; "+esc(ev.by):""}</div></div><span></span></li>`).join("")||'<li class="empty">Nothing yet</li>'}</ul></section>`;
   $("#approveAll")?.addEventListener("click",async ev=>{const b=ev.currentTarget;b.disabled=true;
     try{const r=await api("/api/reminders/approve",{method:"POST",body:JSON.stringify({keys:rem.map(r=>r.key)})});
-      toast(r.sent!=null?`${r.sent} reminders sent on WhatsApp`:"Approved. They go out once WhatsApp is connected.");load()}
+      toast(r.sent!=null?`${r.sent} reminders sent on ${S.channel||"WhatsApp"}`:"Approved. They go out once messaging is connected.");load()}
     catch(e){b.disabled=false;toast("Something went wrong. Please try again.")}});
 }
 function evText(ev){return({parchi_received:`Parchi received${ev.party?" from "+ev.party:""} (${ev.verdict==="VERIFIED"?"maths correct":ev.verdict==="FAILED"?"needs a check":"quick look"})`,
   owner_corrected:`Owner fixed a parchi (${ev.was} to ${ev.now})`,retake_requested:"Asked staff for a new photo",
-  reminders_approved:`${ev.count} reminders approved`,demo_seeded:"Demo data loaded"})[ev.kind]||ev.kind}
+  reminders_approved:`${ev.count} reminders approved`,demo_seeded:"Demo data loaded",
+  phone_joined:`A ${ev.role||""} phone joined the bot`,media_download_failed:"A photo could not be downloaded",
+  whatsapp_send_failed:"A message could not be sent"})[ev.kind]||ev.kind}
 
 function vCheck(){
   const q=S.entries.filter(e=>e.status==="needs_check"||e.status==="retake_requested");
