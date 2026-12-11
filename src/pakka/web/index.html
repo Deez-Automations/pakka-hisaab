@@ -141,9 +141,9 @@ button.stat{cursor:pointer}
 
 <div id="pinScreen" class="pin" hidden>
   <h1>Owner PIN</h1>
-  <p class="sub">Enter your 6-digit PIN</p>
-  <form id="pinForm"><label class="sr" for="pin">6-digit PIN</label>
-    <input id="pin" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="current-password" required>
+  <p class="sub">Enter your PIN</p>
+  <form id="pinForm"><label class="sr" for="pin">PIN</label>
+    <input id="pin" type="password" inputmode="numeric" pattern="[0-9]{4,6}" maxlength="6" autocomplete="current-password" required>
     <button class="btn primary wide">Open</button></form>
   <p id="pinErr" class="sub" role="alert"></p>
 </div>

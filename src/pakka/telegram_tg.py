@@ -74,14 +74,15 @@ def to_message(update: dict) -> tuple[dict | None, dict, str | None]:
         cq = update["callback_query"]
         uid = digits(str((cq.get("from") or {}).get("id", "")))
         m = {"from": uid, "id": f"tg-{update.get('update_id')}", "type": "interactive",
-             "interactive": {"button_reply": {"id": str(cq.get("data", ""))}}}
+             "interactive": {"button_reply": {"id": str(cq.get("data", ""))}},
+             "tg_msg_id": int(((cq.get("message") or {}).get("message_id")) or 0)}
         return m, {uid: (cq.get("from") or {}).get("first_name", "")[:40]}, cq.get("id")
     msg = update.get("message")
     if not msg or (msg.get("chat") or {}).get("type") != "private":
         return None, {}, None  # only private chats; groups/channels ignored
     frm = msg.get("from") or {}
     uid = digits(str(frm.get("id", "")))
-    m: dict = {"from": uid, "id": f"tg-{update.get('update_id')}"}
+    m: dict = {"from": uid, "id": f"tg-{update.get('update_id')}", "tg_msg_id": int(msg.get("message_id") or 0)}
     doc = msg.get("document") or {}
     if msg.get("photo"):
         best = max(msg["photo"], key=lambda p: p.get("file_size") or p.get("width", 0) * p.get("height", 0))
@@ -186,6 +187,18 @@ def send_buttons(to: str, text: str, buttons: list[tuple[str, str]]) -> dict:
     kb = [[{"text": title, "callback_data": bid[:64]}] for bid, title in buttons[:3]]
     return _call("sendMessage", {"chat_id": int(digits(to)), "text": text[:4000],
                                  "reply_markup": {"inline_keyboard": kb}, "link_preview_options": {"is_disabled": True}})
+
+
+def clear_messages(to: str, upto_id: int, back: int = 400) -> None:
+    """Delete this private chat's recent messages, both sides (Telegram allows it for messages under 48 hours
+    old). Message ids in a private chat are sequential, so a range covers everything; missing ids are skipped."""
+    chat = int(digits(to))
+    ids = list(range(max(1, upto_id - back), upto_id + 1))
+    for i in range(0, len(ids), 100):
+        try:
+            _call("deleteMessages", {"chat_id": chat, "message_ids": ids[i:i + 100]}, timeout=10)
+        except WhatsAppError:
+            pass
 
 
 def answer_callback(cq_id: str) -> None:

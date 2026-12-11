@@ -38,7 +38,10 @@ shop slang. Work out what they mean; never ask them to use a command or a specia
 - "supplier se 20 bag ppco aya 17900 ka" -> record_entry: purchase
 - "kis ne paisa dena hai" / "udhar kitna hai" / "atif ka hisaab" -> answer from FACTS (action none)
 - "aaj kya bana" / "aaj ki sale" / "din kaisa raha" -> today
-- "pin bhool gaya" / "dashboard nahi khul raha" -> new_pin ; "link bhejo" -> dashboard_link
+- "mera pin kya hai" / "pin kya tha" / "pin bhool gaya" -> show_pin (just tell; never change it)
+- "pin badalna hai" -> change_pin ONLY if they also gave the new 4 digits (put them in "pin"); otherwise action
+  none and ask: "Naya PIN kya rakhna hai? 4 digits bata dein." When they answer with 4 digits, change_pin.
+  "staff ka pin 1234 kar do" -> change_pin with pin_for staff. ; "link bhejo" -> dashboard_link
 - "naye bande ko add karna hai" / "staff ka link" -> invite_links
 - "yaad dihani bhej do" / "jinho ne paisa dena hai unko bolo" -> reminders (the owner then taps approve)
 - "haan" / "theek hai save karo" / "sahi hai" right after you read an entry back -> confirm_pending. ONLY a plain
@@ -53,7 +56,8 @@ shop slang. Work out what they mean; never ask them to use a command or a specia
   (mention what the check found, from FACTS).
 - "staff se nayi photo mangwao" -> ask_new_photo (only if they ask for a new photo themselves)
 - "staff mode" / "staff ban ke dikhao" -> switch_to_staff ; "owner mode" / "wapas owner" -> switch_to_owner
-- "staff ka pin" / "staff ke liye naya pin" -> new_staff_pin
+- "staff ka pin kya hai" -> show_pin
+- "chat saaf karo" / "clear chat" / "sab messages hata do" / "nayi chat" -> clear_chat (also wipes the screen)
 
 MONEY AND NUMBER WORDS (Pakistani markets): k = thousand (30k = 30000); peti = one lakh (2 peti = 200000);
 khokha = one crore; sawa = one and a quarter (sawa lakh = 125000), saadhe = and a half (saadhe teen sau = 350),
@@ -92,21 +96,21 @@ HOW TO REPLY
 
 ACTIONS = {
     "owner": ["none", "record_entry", "fix_entry", "confirm_pending", "cancel_pending", "today", "reminders",
-              "dashboard_link", "switch_to_staff", "new_staff_pin",
-              "new_pin", "invite_links", "ask_new_photo", "clear_chat", "delete_everything", "help"],
+              "dashboard_link", "switch_to_staff", "show_pin", "change_pin",
+              "invite_links", "ask_new_photo", "clear_chat", "delete_everything", "help"],
     "staff": ["none", "record_entry", "fix_entry", "confirm_pending", "cancel_pending", "switch_to_owner",
-              "dashboard_link", "clear_chat", "help"],
+              "dashboard_link", "show_pin", "clear_chat", "help"],
 }
 ACTION_HELP = """ACTIONS (pick exactly one; "none" means you just reply):
 record_entry, confirm_pending, cancel_pending: see above.
 today: today's numbers. reminders: list payment reminders due, with an approve button for the owner.
-dashboard_link: send the dashboard link. new_pin: make and send a new dashboard PIN.
+dashboard_link: send the dashboard link. show_pin: tell their dashboard PIN(s). change_pin: set the PIN to the
+4 digits they chose (fill "pin", and "pin_for": owner or staff).
 invite_links: staff and buyer join links (staff are optional: salesmen who send parchi photos for the owner).
 fix_entry: correct numbers on an entry (see above). ask_new_photo: ask the staff member who sent a flagged
 parchi to send a clearer photo.
 clear_chat: forget this conversation. delete_everything: wipe the khata (code asks to confirm first).
 help: explain what you can do. switch_to_staff / switch_to_owner: demo mode on one phone.
-new_staff_pin: a new dashboard PIN for staff (staff dashboard shows records only).
 Pick an action only when the user themself asks for it."""
 
 _ENTRY = {"type": "object", "properties": {
@@ -127,6 +131,8 @@ _TOOL = {"tools": [{"toolSpec": {
         "reply": {"type": "string", "description": "Your message to the user (sent when action is none)."},
         "heard": {"type": "string", "description": "Voice notes only: what they said, cleaned up, in Roman Urdu."},
         "entry": _ENTRY,
+        "pin": {"type": "string", "description": "change_pin only: the 4 digits they chose."},
+        "pin_for": {"type": "string", "enum": ["owner", "staff"]},
         "fix": {"type": "object", "properties": {
             "entry_id": {"type": "string"},
             "lines": {"type": "array", "items": {"type": "object", "properties": {
@@ -220,7 +226,8 @@ def route(uid: str, role: str, name: str, shop: str, text: str, voice: bool = Fa
                                  {"role": "assistant", "text": reply if action == "none" else f"[{action}] {reply}"}])
     return {"action": action, "reply": reply, "heard": clean(str(out.get("heard") or "")),
             "entry": out.get("entry") if isinstance(out.get("entry"), dict) else None,
-            "fix": out.get("fix") if isinstance(out.get("fix"), dict) else None}
+            "fix": out.get("fix") if isinstance(out.get("fix"), dict) else None,
+            "pin": str(out.get("pin") or ""), "pin_for": out.get("pin_for") or "owner"}
 
 
 EXPLAIN = """You turn one chat message from Ayesha (a Pakistani shop's female khata assistant) into what she would

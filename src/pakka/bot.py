@@ -329,6 +329,7 @@ def handle_webhook(payload: dict, dashboard_url: str, process_photo, resolve) ->
 def handle_message(m: dict, names: dict, url: str, process_photo, resolve) -> None:
     sender = wa.digits(m.get("from"))
     _CTX["url"] = url
+    _CTX["msg_id"] = int(m.get("tg_msg_id") or 0)
     if TG and m.get("type") == "text":
         body = ((m.get("text") or {}).get("body") or "").strip()
         if body.startswith("/start"):
@@ -540,6 +541,8 @@ def _understand(sender: str, who: str, label: str, text: str, spoken: bool) -> N
             _say(sender, res["reply"], spoken, heard=heard)
     elif action in ("switch_to_staff", "switch_to_owner"):
         _switch(sender, who, action.rsplit("_", 1)[1])
+    elif action == "change_pin":
+        _change_pin(sender, who, res.get("pin", ""), res.get("pin_for", "owner"))
     else:
         if spoken and heard:
             _safe_send(T.send_text, sender, f"Aap ne kaha: {heard}")
@@ -700,7 +703,20 @@ def _do(sender: str, who: str, action: str) -> None:
     help_text = (HELP_OWNER if who == "owner" else HELP_STAFF).format(shop=_CTX["shop"], url=dash_url())
     if action == "clear_chat":
         store.clear_chat(sender)
-        _safe_send(T.send_text, sender, "Done, fresh chat. I've forgotten our conversation; the khata is unchanged.")
+        store.clear_pending(sender)
+        if TG and _CTX.get("msg_id"):
+            tg.clear_messages(sender, _CTX["msg_id"] + 1)
+        _safe_send(T.send_text, sender, f"Nayi chat. Main Ayesha hoon, {_CTX['shop']} ki khata assistant. "
+                                        "Bataiye kya karna hai? (Khata wesa hi hai, sirf chat saaf hui hai.)")
+        return
+    if action == "show_pin":
+        if who == "owner":
+            _safe_send(T.send_text, sender, f"Owner PIN: {store.get_pin(store.BIZ, 'owner')}\n"
+                                            f"Staff PIN: {store.get_pin(store.BIZ, 'staff')}\n"
+                                            f"Dashboard: {dash_url()}\nBadalna ho to bata dein, naya 4-digit PIN kya rakhna hai.")
+        else:
+            _safe_send(T.send_text, sender, f"Staff PIN: {store.get_pin(store.BIZ, 'staff')}\n"
+                                            f"Dashboard (sirf records): {dash_url()}")
         return
     if action == "dashboard_link" and who != "owner":
         _safe_send(T.send_text, sender, f"Dashboard (sirf records): {dash_url()}\nStaff PIN apne owner se le lein.")
@@ -708,11 +724,7 @@ def _do(sender: str, who: str, action: str) -> None:
     if who != "owner" or action == "help":
         _safe_send(T.send_text, sender, help_text)
         return
-    if action == "new_staff_pin":
-        _safe_send(T.send_text, sender, f"Naya staff PIN: {store.new_pin(store.BIZ, 'staff')}\nPurana staff PIN ab kaam "
-                                        f"nahi karega. Staff dashboard par sirf records dikhte hain: {dash_url()}")
-        store.add_event("pin_changed", {"by": "Owner", "role": "staff"})
-    elif action == "today":
+    if action == "today":
         s = ledger.summary(store.entries())
         _detailed(sender,
                    f"Today so far:\nSales {rs(s['sales'])}\nCredit given {rs(s['udhaar'])}\n"
@@ -727,11 +739,6 @@ def _do(sender: str, who: str, action: str) -> None:
                        [("remind:approve", "Yes, send all")])
     elif action == "dashboard_link":
         _safe_send(T.send_text, sender, f"Your dashboard: {dash_url()}\nIf you've lost the PIN, just ask me for a new one.")
-    elif action == "new_pin":
-        pin = store.new_pin(store.BIZ)
-        store.add_event("pin_changed", {"by": "Owner"})
-        _safe_send(T.send_text, sender, f"Your new dashboard PIN: {pin}\nThe old PIN no longer works.\n"
-                                        f"Dashboard: {dash_url()}")
     elif action == "invite_links":
         _safe_send(T.send_text, sender, _invite_text(store.BIZ))
     elif action == "ask_new_photo":
@@ -754,6 +761,26 @@ def _do(sender: str, who: str, action: str) -> None:
                    [("reset:confirm", "Yes, delete"), ("reset:cancel", "No, keep it")])
     else:
         _safe_send(T.send_text, sender, help_text)
+
+
+def _change_pin(sender: str, who: str, pin: str, pin_for: str) -> None:
+    """Set a PIN to the digits the owner chose. Code validates; nothing random."""
+    if who != "owner":
+        _safe_send(T.send_text, sender, "PIN sirf owner badal sakte hain.")
+        return
+    pin = re.sub(r"\D", "", pin or "")
+    pin_for = "staff" if pin_for == "staff" else "owner"
+    if len(pin) != 4:
+        _safe_send(T.send_text, sender, "PIN 4 digits ka hona chahiye, jaise 4821. Kya rakhna hai?")
+        return
+    other = store.get_pin(store.BIZ, "owner" if pin_for == "staff" else "staff")
+    if pin == other:
+        _safe_send(T.send_text, sender, "Owner aur staff ka PIN alag hona chahiye. Koi aur 4 digits bata dein.")
+        return
+    store.set_pin(store.BIZ, pin_for, pin)
+    store.add_event("pin_changed", {"by": "Owner", "role": pin_for})
+    _safe_send(T.send_text, sender, f"Ho gaya. {'Owner' if pin_for == 'owner' else 'Staff'} PIN ab {pin} hai.\n"
+                                    f"Dashboard: {dash_url()}")
 
 
 def _reset_business(sender: str) -> None:

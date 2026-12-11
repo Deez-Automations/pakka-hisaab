@@ -195,13 +195,14 @@ def create_business(owner_uid: str, name: str) -> tuple[str, str, str, dict]:
     The owner PIN sees everything; the staff PIN only sees the records."""
     import secrets
     biz = "b" + secrets.token_hex(5)
-    pin, spin = f"{secrets.randbelow(1_000_000):06d}", f"{secrets.randbelow(1_000_000):06d}"
+    pin, spin = f"{secrets.randbelow(10_000):04d}", f"{secrets.randbelow(10_000):04d}"
     while spin == pin:
-        spin = f"{secrets.randbelow(1_000_000):06d}"
+        spin = f"{secrets.randbelow(10_000):04d}"
     salt, ssalt = secrets.token_hex(8), secrets.token_hex(8)
     invites = {"staff": "s" + secrets.token_hex(6), "buyer": "c" + secrets.token_hex(6)}
     _table.put_item(Item={"pk": GPK, "sk": f"BIZ#{biz}", "owner": owner_uid, "name": name[:40], "salt": salt,
                           "pin": pin_hash(pin, salt), "staff_salt": ssalt, "staff_pin": pin_hash(spin, ssalt),
+                          "pin_plain": pin, "staff_pin_plain": spin,
                           "invites": invites, "at": now_iso()})
     for role, code in invites.items():
         _table.put_item(Item={"pk": GPK, "sk": f"INVITE#{code}", "biz": biz, "role": role})
@@ -213,14 +214,35 @@ def business(biz: str) -> dict | None:
     return _table.get_item(Key={"pk": GPK, "sk": f"BIZ#{biz}"}).get("Item")
 
 
-def new_pin(biz: str, role: str = "owner") -> str:
-    """New 6-digit dashboard PIN for the owner (everything) or for staff (records only)."""
+def set_pin(biz: str, role: str, pin: str) -> None:
+    """Dashboard PIN (4 digits) for the owner (everything) or staff (records only). The hash checks logins;
+    the plain value is kept so Ayesha can remind the owner (the user chose recall over hash-only)."""
     import secrets
-    pin, salt = f"{secrets.randbelow(1_000_000):06d}", secrets.token_hex(8)
-    s_attr, p_attr = ("salt", "pin") if role == "owner" else ("staff_salt", "staff_pin")
-    _table.update_item(Key={"pk": GPK, "sk": f"BIZ#{biz}"}, UpdateExpression=f"SET {s_attr} = :s, {p_attr} = :p",
-                       ExpressionAttributeValues={":s": salt, ":p": pin_hash(pin, salt)})
+    salt = secrets.token_hex(8)
+    s_attr, p_attr, plain = ("salt", "pin", "pin_plain") if role == "owner" else \
+        ("staff_salt", "staff_pin", "staff_pin_plain")
+    _table.update_item(Key={"pk": GPK, "sk": f"BIZ#{biz}"},
+                       UpdateExpression=f"SET {s_attr} = :s, {p_attr} = :p, {plain} = :c",
+                       ExpressionAttributeValues={":s": salt, ":p": pin_hash(pin, salt), ":c": pin})
+
+
+def get_pin(biz: str, role: str = "owner") -> str:
+    """The PIN to remind them of; creates a 4-digit one only if this business has none it can recall."""
+    import secrets
+    b = business(biz) or {}
+    plain = b.get("pin_plain" if role == "owner" else "staff_pin_plain")
+    if plain:
+        return plain
+    other = b.get("staff_pin_plain" if role == "owner" else "pin_plain")
+    pin = f"{secrets.randbelow(10_000):04d}"
+    while pin == other:
+        pin = f"{secrets.randbelow(10_000):04d}"
+    set_pin(biz, role, pin)
     return pin
+
+
+def new_pin(biz: str, role: str = "owner") -> str:  # kept for callers: same as get_pin (never rotates)
+    return get_pin(biz, role)
 
 
 def set_last_message(uid: str, text: str) -> None:
