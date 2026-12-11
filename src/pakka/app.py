@@ -3,11 +3,12 @@
 Routes
   GET  /                      dashboard HTML (asks for the owner PIN in-browser)
   GET  /api/state             everything the dashboard shows
-  POST /api/upload            parchi photo -> read -> check -> book or flag
   POST /api/resolve           owner fixes a flagged parchi (re-checked by code)
   POST /api/reminders/approve owner approves the morning reminder batch (rule 3)
-  GET  /api/khata.csv?t=PIN   end-of-day khata for accounting software
-  POST /api/seed              load labelled DEMO DATA (opening stock + sample entries)
+  GET  /api/khata.csv         end-of-day khata for accounting software (PIN in header only)
+
+Parchi photos arrive ONLY through WhatsApp (webhook). The dashboard is where the owner looks,
+fixes flagged parchis and approves reminders. DEMO DATA is loaded with deploy/seed_demo.py.
 
 Security: every /api route needs the owner PIN (compared by hash, constant time).
 The AI only reads; code decides status. Photos are private (short-lived links).
@@ -50,7 +51,7 @@ def _auth(event) -> int:
     if store.auth_locked(ip):
         return 429
     h = {k.lower(): v for k, v in (event.get("headers") or {}).items()}
-    tok = h.get("x-pakka-token") or (event.get("queryStringParameters") or {}).get("t") or ""
+    tok = h.get("x-pakka-token") or ""  # header only: a PIN in a URL leaks into history and logs
     if hmac.compare_digest(hashlib.sha256(tok.encode()).hexdigest(), TOKEN_SHA256):
         return 200
     if tok:
@@ -104,7 +105,7 @@ def process_photo(data: bytes, fmt: str, kind: str, sender: str, msg_id: str | N
         "warnings": [],
     }
     if not known_party and party:
-        e["warnings"].append(f"Naya party naam: '{party}' - sahi hai?")
+        e["warnings"].append(f"New party name: '{party}'. Is it correct?")
     if kind == "sale":
         e["warnings"] += ledger.oversell(f.get("lines") or [], ledger.stock(all_entries, store.opening_stock()))
     e["status"] = "needs_check" if v.status == FAILED else "booked"
@@ -171,28 +172,42 @@ DEMO_STOCK = {"PPCO": 40, "Crystal": 22, "HDPE": 8, "LDPE": 30, "PP Raffia": 15}
 
 
 def seed() -> dict:
+    """Labelled DEMO DATA: older credit, today's sales, a purchase, and one parchi with a maths error."""
     for k, v in DEMO_STOCK.items():
         store.set_opening_stock(k, v)
-    today = ledger.now_pkt()
+    now = ledger.now_pkt()
+    # (party, lines[(desc, qty, rate, written_amount or None)], paid, days_ago, hour_or_hours_ago, sender, kind)
     samples = [
-        ("Demo Traders (DEMO)", [("Bags PPCO with UV", 5, 18500)], 0, -3, "Bilal (demo staff)"),
-        ("Rehman Polymers (DEMO)", [("Bags Crystal", 4, 16200)], 30000, -14, "Asif (demo staff)"),
-        ("Al-Noor Plastic (DEMO)", [("Bags LDPE", 6, 15400), ("Bags HDPE", 2, 17100)], 50000, -16, "Bilal (demo staff)"),
+        ("Al-Noor Plastic (DEMO)", [("Bags LDPE", 6, 15400, None), ("Bags HDPE", 2, 17100, None)], 50000, 16, 11, "Bilal (demo staff)", "sale"),
+        ("Rehman Polymers (DEMO)", [("Bags Crystal", 4, 16200, None)], 30000, 14, 15, "Asif (demo staff)", "sale"),
+        ("Demo Traders (DEMO)", [("Bags PPCO with UV", 5, 18500, None)], 0, 3, 12, "Bilal (demo staff)", "sale"),
+        ("Demo Petrochem Supplier (DEMO)", [("Bags PPCO", 20, 17900, None)], 358000, 2, 10, "Owner", "purchase"),
+        ("Madina Packages (DEMO)", [("Bags LDPE", 3, 15400, None)], 46200, 0, 5, "Bilal (demo staff)", "sale"),
+        ("Demo Traders (DEMO)", [("Bags PPCO with UV", 4, 18500, None)], 20000, 0, 3, "Asif (demo staff)", "sale"),
+        ("Bismillah Plastic (DEMO)", [("Bags PPCO", 10, 18500, None), ("Bags Crystal", 6, 16200, 96200)], 100000, 0, 1, "Bilal (demo staff)", "sale"),
     ]
-    for party, lines, paid, days, by in samples:
-        ls = [{"desc": d, "qty": q, "unit": "bag", "rate": r, "amount": q * r} for d, q, r in lines]
-        total = sum(l["amount"] for l in ls)
-        f = {"doc_type": "bill", "bill_no": f"D{abs(days)}", "party": party, "lines": ls, "total": total,
+    for n, (party, lines, paid, days, hour, by, kind) in enumerate(samples):
+        ls = [{"desc": d, "qty": q, "unit": "bag", "rate": r, "amount": w if w is not None else q * r}
+              for d, q, r, w in lines]
+        total = sum(x["amount"] for x in ls)
+        f = {"doc_type": "bill", "bill_no": f"D{601 + n}", "party": party, "lines": ls, "total": total,
              "total_in_words": None, "payments": [{"method": "cash", "amount": paid}] if paid else [],
              "balance": total - paid, "signed": True, "unclear": []}
         v = check_parchi(f)
-        at = (today + timedelta(days=days)).astimezone(ledger.PKT)
-        e = {"id": store.new_id(), "created_at": at.isoformat(timespec="seconds"), "kind": "sale",
-             "sent_by": by, "photo": None, "fields": f, "original": f, "party_key": party, "known_party": True,
-             "verdict": v.status, "check": _verdict_payload(v), "disagree": [], "models": [], "reads": 0,
-             "warnings": [], "status": "booked", "demo_seed": True,
-             "due_date": (at.date() + timedelta(days=ledger.DEFAULT_TERMS_DAYS)).isoformat() if total > paid else None}
+        if days:
+            at = (now - timedelta(days=days)).replace(hour=hour, minute=10, second=0, microsecond=0)
+        else:
+            at = now - timedelta(hours=hour)
+        e = {"id": store.new_id(), "created_at": at.isoformat(timespec="seconds"), "kind": kind,
+             "sent_by": by, "via": "WhatsApp", "photo": None, "fields": f, "original": f, "party_key": party,
+             "known_party": True, "verdict": v.status, "check": _verdict_payload(v), "disagree": [], "models": [],
+             "reads": 1, "warnings": [], "status": "needs_check" if v.status == "FAILED" else "booked",
+             "demo_seed": True,
+             "due_date": (at.date() + timedelta(days=ledger.DEFAULT_TERMS_DAYS)).isoformat()
+             if kind == "sale" and total > paid else None}
         store.save_entry(e)
+        store.add_event("parchi_received", {"by": by, "verdict": v.status, "party": party,
+                                            "at_override": e["created_at"]})
     store.add_event("demo_seeded", {"by": "system", "note": "DEMO DATA loaded"})
     return {"ok": True}
 
@@ -212,22 +227,14 @@ def handler(event, context):
             return _resp(404, {"error": "not found"})
         auth = _auth(event)
         if auth == 429:
-            return _resp(429, {"error": "Bohat ghalat PIN - 15 minute baad koshish karein / too many wrong PINs, try in 15 min"})
+            return _resp(429, {"error": "Too many wrong PINs. Try again in 15 minutes."})
         if auth != 200:
-            return _resp(401, {"error": "PIN galat hai / wrong PIN"})
+            return _resp(401, {"error": "Wrong PIN"})
         if method == "GET" and path == "/api/state":
             return _resp(200, state())
         if method == "GET" and path == "/api/khata.csv":
             return _resp(200, ledger.khata_csv(store.entries()), "text/csv; charset=utf-8",
                          {"content-disposition": "attachment; filename=pakka-khata-DEMO.csv"})
-        if method == "POST" and path == "/api/upload":
-            b = _body(event)
-            fmt = b.get("fmt", "jpeg")
-            if fmt not in ("jpeg", "png", "webp"):
-                return _resp(400, {"error": "sirf photo (jpg/png)"})
-            kind = b.get("kind") if b.get("kind") in ("sale", "purchase", "expense") else "sale"
-            sender = str(b.get("sender") or "Owner (dashboard)")[:40]
-            return _resp(200, process_photo(base64.b64decode(b["image_b64"]), fmt, kind, sender))
         if method == "POST" and path == "/api/resolve":
             b = _body(event)
             return _resp(200, resolve(b["id"], b.get("action", "accept"), b.get("patch") or {}, "Owner"))
@@ -237,8 +244,6 @@ def handler(event, context):
                 store.mark_reminder(str(k), "Owner")
             store.add_event("reminders_approved", {"by": "Owner", "count": len(keys)})
             return _resp(200, {"approved": len(keys), "whatsapp": "pending setup"})
-        if method == "POST" and path == "/api/seed":
-            return _resp(200, seed())
         return _resp(404, {"error": "not found"})
     except (KeyError, ValueError) as ex:
         return _resp(400, {"error": str(ex)[:200]})

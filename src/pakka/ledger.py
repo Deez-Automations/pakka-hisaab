@@ -125,7 +125,7 @@ def oversell(lines: list[dict], stock_rows: list[dict]) -> list[str]:
         if q:
             k = item_key(ln.get("desc"))
             need[k] = need.get(k, 0) + q
-    return [f"{k}: {n} bag chahiye, stock sirf {have.get(k, 0)} bag" for k, n in need.items()
+    return [f"{k}: order needs {n} bags, stock has only {have.get(k, 0)}" for k, n in need.items()
             if k != "Other" and n > have.get(k, 0)]
 
 

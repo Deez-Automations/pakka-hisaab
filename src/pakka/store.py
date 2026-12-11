@@ -84,7 +84,8 @@ def save_entry(e: dict) -> None:
 
 
 def add_event(kind: str, detail: dict) -> None:
-    at = now_iso()
+    detail = dict(detail)
+    at = detail.pop("at_override", None) or now_iso()
     _table.put_item(Item={"pk": PK, "sk": f"EVENT#{at}#{new_id()}",
                           "data": json.dumps({"kind": kind, "at": at, **detail}, ensure_ascii=False)})
 
