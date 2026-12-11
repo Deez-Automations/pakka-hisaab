@@ -10,7 +10,7 @@ from pathlib import Path
 
 os.environ.setdefault("AWS_DEFAULT_REGION", "ap-southeast-2")
 os.environ.setdefault("PAKKA_TABLE", "pakka-ledger")
-os.environ.setdefault("PAKKA_BUCKET", "pakka-evidence-620566330413")
+os.environ.setdefault("PAKKA_BUCKET", "")  # seeding writes no photos
 os.environ.setdefault("PAKKA_BIZ", "demo")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
