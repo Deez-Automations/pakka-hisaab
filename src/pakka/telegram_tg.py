@@ -89,7 +89,8 @@ def to_message(update: dict) -> tuple[dict | None, dict, str | None]:
     elif doc and str(doc.get("mime_type", "")).startswith("image/"):
         m["type"], m["image"] = "image", {"id": doc.get("file_id", ""), "caption": msg.get("caption") or ""}
     elif msg.get("voice") or msg.get("audio"):
-        m["type"] = "audio"
+        a = msg.get("voice") or msg.get("audio")
+        m["type"], m["audio"] = "audio", {"id": a.get("file_id", ""), "duration": int(a.get("duration") or 0)}
     elif "text" in msg:
         m["type"], m["text"] = "text", {"body": msg["text"]}
     else:
@@ -106,6 +107,56 @@ def _sniff(data: bytes) -> str | None:
     if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
         return "webp"
     return None
+
+
+def download_file(file_id: str) -> bytes:
+    """Any file (voice notes) by id, size-capped; only from api.telegram.org."""
+    info = _call("getFile", {"file_id": file_id})
+    path = str(info.get("file_path", ""))
+    if not path or ".." in path or int(info.get("file_size") or 0) > MAX_MEDIA:
+        raise WhatsAppError("file not available or too large")
+    try:
+        with urllib.request.urlopen(f"{API}/file/bot{TOKEN}/{path}", timeout=30) as r:
+            data = r.read(MAX_MEDIA + 1)
+    except urllib.error.URLError:
+        raise WhatsAppError("telegram file download failed") from None
+    if len(data) > MAX_MEDIA:
+        raise WhatsAppError("file too large")
+    return data
+
+
+def send_voice(to: str, mp3: bytes, caption: str = "", buttons: list[tuple[str, str]] | None = None) -> dict:
+    """Voice note (MP3) with the same words as a caption, optionally with buttons. Multipart upload."""
+    import uuid
+    b = "----pakka" + uuid.uuid4().hex
+    fields = {"chat_id": str(int(digits(to))), "caption": caption[:1000]}
+    if buttons:
+        fields["reply_markup"] = json.dumps({"inline_keyboard": [[{"text": t, "callback_data": i[:64]}]
+                                                                 for i, t in buttons[:3]]})
+    body = b"".join(f"--{b}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n".encode()
+                    for k, v in fields.items())
+    body += (f"--{b}\r\nContent-Disposition: form-data; name=\"voice\"; filename=\"ayesha.mp3\"\r\n"
+             f"Content-Type: audio/mpeg\r\n\r\n").encode() + mp3 + f"\r\n--{b}--\r\n".encode()
+    req = urllib.request.Request(f"{API}/bot{TOKEN}/sendVoice", data=body, method="POST",
+                                 headers={"Content-Type": f"multipart/form-data; boundary={b}"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            out = json.loads(r.read(1_000_000))
+    except urllib.error.HTTPError as e:
+        raise WhatsAppError(_clean(f"telegram sendVoice {e.code}: {e.read(500).decode('utf-8', 'replace')}")) from None
+    except urllib.error.URLError as e:
+        raise WhatsAppError(_clean(f"telegram sendVoice: {e.reason}")) from None
+    if not out.get("ok"):
+        raise WhatsAppError(_clean(f"telegram sendVoice: {out.get('description', 'failed')}"))
+    return out.get("result") or {}
+
+
+def send_action(to: str, action: str = "typing") -> None:
+    """'typing' / 'record_voice' indicator while Ayesha works; never blocks the reply."""
+    try:
+        _call("sendChatAction", {"chat_id": int(digits(to)), "action": action}, timeout=5)
+    except WhatsAppError:
+        pass
 
 
 def download_media(file_id: str) -> tuple[bytes, str]:

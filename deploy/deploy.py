@@ -87,11 +87,15 @@ def role(table_arn: str) -> str:
     models = [f"arn:aws:bedrock:{r}::foundation-model/anthropic.{m}*" for m in MODELS
               for r in ("ap-southeast-2", "ap-southeast-4")]
     policy = {"Version": "2012-10-17", "Statement": [
-        {"Sid": "Ledger", "Effect": "Allow", "Action": ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:Query"],
+        {"Sid": "Ledger", "Effect": "Allow", "Action": ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:Query",
+                    "dynamodb:DeleteItem", "dynamodb:BatchWriteItem"],
          "Resource": table_arn},
         {"Sid": "Evidence", "Effect": "Allow", "Action": ["s3:PutObject", "s3:GetObject"],
          "Resource": f"arn:aws:s3:::{BUCKET}/photos/*"},
         {"Sid": "ReadParchi", "Effect": "Allow", "Action": ["bedrock:InvokeModel"], "Resource": profiles + models},
+        {"Sid": "HearVoice", "Effect": "Allow", "Action": ["bedrock:InvokeModel"],
+         "Resource": f"arn:aws:bedrock:{REGION}::foundation-model/mistral.voxtral-small-24b-2507"},
+        {"Sid": "SpeakVoice", "Effect": "Allow", "Action": ["polly:SynthesizeSpeech"], "Resource": "*"},
         {"Sid": "AsyncSelf", "Effect": "Allow", "Action": ["lambda:InvokeFunction"],
          "Resource": f"arn:aws:lambda:{REGION}:{acct}:function:{FN}"},
         {"Sid": "Logs", "Effect": "Allow", "Action": ["logs:CreateLogStream", "logs:PutLogEvents"],
@@ -170,13 +174,15 @@ def function(role_arn: str) -> str:
         lam.get_function(FunctionName=FN)
         lam.update_function_code(FunctionName=FN, ZipFile=code)
         lam.get_waiter("function_updated_v2").wait(FunctionName=FN)
-        lam.update_function_configuration(FunctionName=FN, Environment=env, Timeout=90, MemorySize=512)
+        layer = (Path.home() / ".pakka" / "av-layer-arn.txt")
+        extra = {"Layers": [layer.read_text(encoding="utf-8").strip()]} if layer.exists() else {}
+        lam.update_function_configuration(FunctionName=FN, Environment=env, Timeout=120, MemorySize=1024, **extra)
         print("function updated")
     except lam.exceptions.ResourceNotFoundException:
         for attempt in range(6):
             try:
                 lam.create_function(FunctionName=FN, Runtime="python3.13", Role=role_arn, Handler="pakka.app.handler",
-                                    Code={"ZipFile": code}, Timeout=90, MemorySize=512, Environment=env,
+                                    Code={"ZipFile": code}, Timeout=120, MemorySize=1024, Environment=env,
                                     Architectures=["arm64"], Tags={"project": "pakka-hisaab"})
                 break
             except lam.exceptions.InvalidParameterValueException as e:  # role not yet assumable

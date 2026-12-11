@@ -73,8 +73,8 @@ class Bot(unittest.TestCase):
              "party_key": "Demo Traders (DEMO)", "status": "booked", "verdict": "VERIFIED", "kind": "sale",
              "due_date": "2026-12-26", "warnings": []}
         txt = bot.receipt(e)
-        self.assertIn("Saved. Maths correct.", txt)
-        self.assertIn("Rs 282,200", txt)
+        self.assertIn("Saved. Maths checked", txt)
+        self.assertIn("Rs 2,82,200", txt)
 
 
 if __name__ == "__main__":
@@ -212,3 +212,37 @@ class Tenancy(unittest.TestCase):
         self.assertEqual((store.BIZ, store.PK), ("b123", "BIZ#b123"))
         store.set_biz("demo")
         self.assertEqual(store.PK, "BIZ#demo")
+
+
+class ToldEntries(unittest.TestCase):
+    def test_code_does_the_maths(self):
+        b = bot._build_entry({"kind": "sale", "party": "Atif", "paid": 50000,
+                              "lines": [{"item": "PPCO", "qty": 10, "rate": 18500}]})
+        f = b["fields"]
+        self.assertEqual((f["lines"][0]["amount"], f["total"], f["balance"]), (185000, 185000, 135000))
+        self.assertIn("Udhaar: Rs 1,35,000", b["readback"])
+        self.assertIn("Save kar doon?", b["spoken"])
+
+    def test_missing_things_become_one_question(self):
+        self.assertEqual(bot._build_entry({"kind": "sale", "lines": [{"item": "PPCO", "qty": 1, "rate": 1}]}),
+                         "Kis party ko diya?")
+        self.assertIn("rate", bot._build_entry({"kind": "sale", "party": "Atif", "lines": [{"item": "PPCO", "qty": 10}]}))
+        self.assertIn("Sahi raqam", bot._build_entry({"kind": "sale", "party": "A", "paid": 999,
+                                                       "lines": [{"item": "x", "qty": 1, "rate": 10}]}))
+
+    def test_voice_says_numbers_in_urdu_words(self):
+        from pakka import voice
+        self.assertEqual(voice.speakable("Total Rs 1,85,000 due 2026-12-23"),
+                         "Total ek lakh pachaasi hazaar rupay due teyees December")
+
+
+class ConfirmGate(unittest.TestCase):
+    def test_only_plain_yes_saves(self):
+        for y in ("haan", "Haan ji", "theek hai save karo", "ok", "sahi hai", "ji"):
+            self.assertTrue(bot._is_plain_yes(y), y)
+        for n in ("rehman ne 30k jama karwaye bank mein", "nahi", "haan lekin 12 bori thi", "", "cancel"):
+            self.assertFalse(bot._is_plain_yes(n), n)
+
+    def test_spoken_names_are_clean(self):
+        self.assertEqual(bot._speak_name("M/S ATIF MEHMOOD SAB"), "Atif Mehmood Sab")
+        self.assertEqual(bot._speak_name("Al-Noor Plastic (DEMO)"), "Al-Noor Plastic")

@@ -140,6 +140,28 @@ def process_photo(data: bytes, fmt: str, kind: str, sender: str, msg_id: str | N
     return e
 
 
+def book_told(fields: dict, kind: str, sender: str, sender_wa: str, via: str) -> dict:
+    """An entry the sender TOLD Ayesha (voice or text), read back by code and confirmed by them.
+    No paper to cross-check, so it is UNVERIFIABLE: booked, with a quick look for the owner."""
+    all_entries = store.entries()
+    known = sorted({e.get("party_key") for e in all_entries if e.get("party_key")})
+    party, known_party = _match_party(fields.get("party"), known)
+    e = {"id": store.new_id(), "created_at": store.now_iso(), "kind": kind, "sent_by": sender, "photo": None,
+         "via": via, "sender_wa": sender_wa, "fields": fields, "original": fields, "party_key": party,
+         "known_party": known_party, "verdict": UNVERIFIABLE,
+         "check": {"status": UNVERIFIABLE, "passed": 0, "problems": []}, "disagree": [], "models": [], "reads": 0,
+         "warnings": [], "status": "booked", "told": True}
+    if not known_party and party:
+        e["warnings"].append(f"New party name: '{party}'. Is it correct?")
+    if kind == "sale":
+        e["warnings"] += ledger.oversell(fields.get("lines") or [], ledger.stock(all_entries, store.opening_stock()))
+        if ledger.entry_udhaar(e) > 0:
+            e["due_date"] = (ledger.now_pkt().date() + timedelta(days=ledger.DEFAULT_TERMS_DAYS)).isoformat()
+    store.save_entry(e)
+    store.add_event("entry_told", {"entry": e["id"], "by": sender, "kind": kind, "party": party, "via": via})
+    return e
+
+
 def resolve(entry_id: str, action: str, patch: dict, by: str) -> dict:
     e = store.get_entry(entry_id)
     if not e:
@@ -267,6 +289,12 @@ def handler(event, context):
     if "requestContext" not in event and event.get("pakka_job") in ("tw_inbound", "vg_inbound", "tg_inbound"):
         bot.handle_message(event["message"], event.get("names") or {}, event.get("url", ""), process_photo, resolve)
         return {"ok": True}
+    if "requestContext" not in event and event.get("pakka_job") == "voice_selftest":  # IAM-only direct invoke
+        from . import voice
+        wav, secs = voice.ogg_to_wav(base64.b64decode(event["audio_b64"]))
+        heard = voice.transcribe(wav, "wav")
+        mp3 = voice.speak("Ji, " + heard[:200])
+        return {"seconds": round(secs, 1), "wav_bytes": len(wav), "heard": heard, "reply_mp3_bytes": len(mp3)}
     if "requestContext" not in event and event.get("pakka_job") == "tg_setup":  # IAM-only direct invoke
         try:
             return tg.setup(event["url"])

@@ -19,8 +19,10 @@ Rules
 from __future__ import annotations
 
 import os
+import re
 
-from . import assistant, ledger, store, telegram_tg as tg, twilio_wa, vonage_wa, whatsapp as wa
+from . import assistant, ledger, numwords, store, telegram_tg as tg, twilio_wa, vonage_wa, voice, whatsapp as wa
+from .checks import _int
 
 # Transport: Telegram (no SMS sign-up), then Vonage / Twilio sandboxes, else Meta Cloud API.
 T = (tg if tg.configured() else vonage_wa if vonage_wa.configured()
@@ -35,7 +37,8 @@ SHOP = os.environ.get("PAKKA_SHOP_NAME", "Demo Plastics")
 BOT_USER = os.environ.get("TELEGRAM_BOT_USERNAME", "")
 DEMO_BIZ = os.environ.get("PAKKA_BIZ", "demo")
 LIMIT_PHOTOS = 40        # parchi photos per business per day (Bedrock cost guard)
-LIMIT_CHAT = 60          # assistant replies per phone per day
+LIMIT_CHAT = 80          # assistant replies per phone per day
+LIMIT_VOICE = 40         # voice notes per phone per day
 LIMIT_NEW_BIZ = 40       # new businesses per day across the bot
 _CTX = {"url": "", "shop": SHOP, "name": ""}
 
@@ -52,7 +55,7 @@ RETAKE_TIPS = "Please send a new photo: parchi flat on a table, good light, whol
 
 
 def rs(n) -> str:
-    return "-" if n is None else f"Rs {int(n):,}"
+    return "-" if n is None else f"Rs {numwords.pk_digits(int(n))}"
 
 
 def owner() -> str:
@@ -169,20 +172,42 @@ def _problem_lines(e: dict) -> str:
     return "\n".join(f"- {p.get('en') or p.get('ur')}" for p in (e.get("check") or {}).get("problems") or [])
 
 
+def _card(f: dict, party: str, kind: str, udh: int | None = None, due: str | None = None) -> str:
+    """The entry as a small, scannable card. Built by code from code-checked numbers only."""
+    label = {"sale": "Sale", "purchase": "Purchase", "payment": "Payment received", "expense": "Expense"}.get(kind, "Entry")
+    bill = f"  |  Bill {f['bill_no']}" if f.get("bill_no") else ""
+    rows = [f"{label}: {party}{bill}"]
+    for ln in f.get("lines") or []:
+        q, r, a = ln.get("qty"), ln.get("rate"), ln.get("amount")
+        item = re.sub(r"^(bags?|bori|boriyan)\s+", "", str(ln.get("desc") or "").strip(), flags=re.I)
+        qty = f"{q} {ln.get('unit') or 'bag'} " if q is not None else ""
+        rate = f" x {numwords.pk_digits(int(r))}" if r is not None else ""
+        rows.append(f"  {qty}{item}{rate} = {rs(a)}")
+    paid = sum(_int(p.get("amount")) or 0 for p in f.get("payments") or [])
+    if kind == "payment":
+        rows.append(f"  Amount: {rs(paid)}")
+        return "\n".join(rows)
+    rows.append(f"Total: {rs(f.get('total'))}")
+    if paid:
+        rows.append(f"Paid: {rs(paid)}")
+    if udh:
+        rows.append(f"Udhaar: {rs(udh)}" + (f"  (due {due})" if due else ""))
+    elif kind == "sale" and f.get("total"):
+        rows.append("Fully paid")
+    return "\n".join(rows)
+
+
 def receipt(e: dict) -> str:
-    """Short reply to the sender, built by code from checked numbers (never by the AI)."""
+    """Reply to the sender after a photo, built by code from checked numbers (never by the AI)."""
     f = e.get("fields") or {}
-    party = e.get("party_key") or "Unknown party"
-    head = f"{party}\n{_items(f)}\nTotal {rs(f.get('total'))}"
-    udh = ledger.entry_udhaar(e)
-    if udh > 0:
-        head += f" | Credit {rs(udh)}" + (f" (due {e['due_date']})" if e.get("due_date") else "")
-    warn = "".join(f"\nWarning: {w}" for w in e.get("warnings") or [])
+    card = _card(f, e.get("party_key") or "Unknown party", e.get("kind", "sale"), ledger.entry_udhaar(e),
+                 e.get("due_date"))
+    warn = "".join(f"\nNote: {w}" for w in e.get("warnings") or [])
     if e["status"] == "needs_check":
-        return f"Maths does not add up on this parchi:\n{_problem_lines(e)}\nI have told the owner. {head}{warn}"
+        return f"Hisaab match nahi ho raha:\n{_problem_lines(e)}\nOwner ko bata diya hai.\n\n{card}{warn}"
     if e["verdict"] == "VERIFIED":
-        return f"Saved. Maths correct.\n{head}{warn}"
-    return f"Saved. Nothing on this parchi could be cross-checked, so the owner will take a quick look.\n{head}{warn}"
+        return f"Saved. Maths checked, sab sahi hai.\n\n{card}{warn}"
+    return f"Saved. Is parchi par cross-check ke liye kuch nahi tha, owner ek nazar dekh lenge.\n\n{card}{warn}"
 
 
 def _unreadable(e: dict) -> bool:
@@ -259,8 +284,10 @@ def handle_message(m: dict, names: dict, url: str, process_photo, resolve) -> No
         return
 
     bid = ""
-    if mtype == "interactive" and who == "owner":
+    if mtype == "interactive":
         bid = ((m.get("interactive") or {}).get("button_reply") or {}).get("id", "")
+        if who != "owner" and not bid.startswith("entry:"):
+            bid = ""
     elif mtype == "text" and who == "owner" and not TG:  # typed replies stand in for buttons (WhatsApp sandboxes)
         typed = ((m.get("text") or {}).get("body") or "").strip().lower().strip(".!'\"")
         if typed in ("yes", "yes, send all", "yes send all", "send", "send all", "haan"):
@@ -270,7 +297,12 @@ def handle_message(m: dict, names: dict, url: str, process_photo, resolve) -> No
                              key=lambda e: e["created_at"], reverse=True)
             bid = f"retake:{flagged[0]['id']}" if flagged else "retake:none"
     if bid:
-        if bid == "reset:confirm" and who == "owner":
+        if bid == "entry:save":
+            _save_pending(sender, label, False)
+        elif bid == "entry:cancel":
+            store.clear_pending(sender)
+            _safe_send(T.send_text, sender, "Theek hai, entry cancel kar di. Kuch save nahi hua.")
+        elif bid == "reset:confirm" and who == "owner":
             _reset_business(sender)
         elif bid == "reset:cancel":
             _safe_send(T.send_text, sender, "Okay, nothing was deleted.")
@@ -296,28 +328,184 @@ def handle_message(m: dict, names: dict, url: str, process_photo, resolve) -> No
         elif who == "owner" and text in ("reminders", "reminder", "yaad"):
             _do(sender, who, "reminders")
         elif TG:
-            body = ((m.get("text") or {}).get("body") or "").strip()
-            if not store.rate_ok(f"chat#{sender}", LIMIT_CHAT):
-                _safe_send(T.send_text, sender, "I've reached today's chat limit for this demo. Parchi photos "
-                                                "still work, and I'll be back to chatting tomorrow.")
-                return
-            try:
-                action, reply = assistant.route(sender, who, _CTX["name"], _CTX["shop"], body)
-            except Exception as ex:  # model unavailable: plain help instead of silence
-                store.add_event("assistant_failed", {"by": "system", "error": str(ex)[:300]})
-                action, reply = "help", ""
-            if action == "none":
-                _safe_send(T.send_text, sender, reply)
-            else:
-                _do(sender, who, action)
+            _understand(sender, who, label, ((m.get("text") or {}).get("body") or "").strip(), False)
         else:
             _do(sender, who, "help")
         return
 
     if mtype == "audio":
-        _safe_send(T.send_text, sender, "Voice notes are not supported yet. Please send a photo of the parchi.")
+        if not TG:
+            _safe_send(T.send_text, sender, "Voice notes work on the live demo bot. Please send a photo of the parchi.")
+            return
+        au = m.get("audio") or {}
+        if int(au.get("duration") or 0) > voice.MAX_SECONDS:
+            _safe_send(T.send_text, sender, "Thora chhota voice note bhejein, dedh minute tak.")
+            return
+        if not store.rate_ok(f"voice#{sender}", LIMIT_VOICE):
+            _safe_send(T.send_text, sender, "Aaj ke voice notes ki limit poori ho gayi. Likh kar bhej dein, main samajh loongi.")
+            return
+        tg.send_action(sender, "typing")
+        try:
+            wav, _secs = voice.ogg_to_wav(T.download_file(au.get("id", "")))
+            known = sorted({e.get("party_key") for e in store.entries() if e.get("party_key")})
+            heard = voice.transcribe(wav, "wav", list(ledger.CATALOG), [k.replace(" (DEMO)", "") for k in known])
+        except Exception as ex:
+            store.add_event("voice_failed", {"by": "system", "error": str(ex)[:300]})
+            _safe_send(T.send_text, sender, "Maaf kijiye, awaaz theek se sun nahi saki. Dobara bhej dein ya likh dein.")
+            return
+        if not heard.replace("[unclear]", "").strip():
+            _safe_send(T.send_text, sender, "Awaaz saaf nahi aayi. Thora phone ke qareeb ho kar dobara bolein.")
+            return
+        _understand(sender, who, label, heard, True)
         return
     _safe_send(T.send_text, sender, "Please send a photo of the parchi.")
+
+
+# ---------- understanding (typed or spoken) ----------
+
+def _say(to: str, text: str, spoken: bool, buttons: list[tuple[str, str]] | None = None, heard: str = "",
+         speech: str | None = None) -> None:
+    """Text, or for voice notes a voice reply (Polly) with the same words as its caption."""
+    if spoken:
+        try:
+            tg.send_action(to, "record_voice")
+            cap = (f"Aap ne kaha: {heard}\n\n" if heard else "") + text
+            T.send_voice(to, voice.speak(speech or text), cap, buttons)
+            return
+        except Exception as ex:
+            store.add_event("voice_reply_failed", {"by": "system", "error": str(ex)[:300]})
+    if buttons:
+        _safe_send(T.send_buttons, to, text, buttons)
+    else:
+        _safe_send(T.send_text, to, text)
+
+
+def _understand(sender: str, who: str, label: str, text: str, spoken: bool) -> None:
+    if not text:
+        return
+    if not store.rate_ok(f"chat#{sender}", LIMIT_CHAT):
+        _safe_send(T.send_text, sender, "Aaj ki chat limit poori ho gayi. Parchi ki photo ab bhi kaam karegi.")
+        return
+    if not spoken:
+        tg.send_action(sender, "typing")
+    pending = store.get_pending(sender)
+    try:
+        res = assistant.route(sender, who, _CTX["name"], _CTX["shop"], text, spoken,
+                              pending.get("summary") if pending else None)
+        if pending:
+            pending["summary"]["readback"] = pending.get("readback", "")
+    except Exception as ex:  # model unavailable: plain help instead of silence
+        store.add_event("assistant_failed", {"by": "system", "error": str(ex)[:300]})
+        _do(sender, who, "help")
+        return
+    action, heard = res["action"], (res["heard"] if spoken else "")
+    if action == "record_entry":
+        built = _build_entry(res.get("entry") or {})
+        if isinstance(built, str):  # something needed is missing: ask for just that
+            _say(sender, built, spoken, heard=heard)
+            return
+        store.put_pending(sender, built)
+        _say(sender, built["readback"], spoken, [("entry:save", "Save"), ("entry:cancel", "Cancel")], heard,
+             speech=built["spoken"])
+    elif action == "confirm_pending":
+        if pending and _is_plain_yes(heard or text):
+            _save_pending(sender, label, spoken, heard)
+        elif pending:  # not a clear yes: never save on a guess; show the entry again with buttons
+            _say(sender, "Pehle wali entry abhi save nahi hui.\n\n" + pending.get("readback", ""), spoken,
+                 [("entry:save", "Save"), ("entry:cancel", "Cancel")], heard,
+                 speech="Pehle wali entry abhi save nahi hui. Save karun ya cancel?")
+        else:
+            _say(sender, "Abhi koi entry save hone ke liye ruki hui nahi hai.", spoken, heard=heard)
+    elif action == "cancel_pending":
+        store.clear_pending(sender)
+        _say(sender, "Theek hai, entry cancel kar di. Kuch save nahi hua.", spoken, heard=heard)
+    elif action == "none":
+        _say(sender, res["reply"], spoken, heard=heard)
+    else:
+        if spoken and heard:
+            _safe_send(T.send_text, sender, f"Aap ne kaha: {heard}")
+        _do(sender, who, action)
+
+
+_YES = re.compile(r"^(haan|han|haa|ha|hn|ji|jee|g|yes|yep|ok|okay|theek|thik|sahi|bilkul|done|save|kar|karo|do|de|"
+                  r"dein|hai|he|h|ha ji|ji haan|haanji|hanji|kardo|kar do|save karo|theek hai|sahi hai|bilkul theek|"
+                  r"aa|ho|hoya|ao|wo|haanji)$")
+
+
+def _is_plain_yes(text: str) -> bool:
+    """Code decides what counts as 'yes' for saving money entries: a short message made of yes-words only."""
+    words = re.sub(r"[^a-z ]", " ", (text or "").lower()).split()
+    return 0 < len(words) <= 5 and all(_YES.match(w) for w in words)
+
+
+def _speak_name(party: str) -> str:
+    p = re.sub(r"\(DEMO\)|\bM/S\b\.?|\bMS\b\.?", "", party, flags=re.I).strip(" .,")
+    return p.title() if p.isupper() else p
+
+
+def _build_entry(en: dict) -> dict | str:
+    """Model's understanding -> fields. CODE does every multiplication and total. Returns a question if
+    something needed is missing (never guesses)."""
+    kind = en.get("kind") if en.get("kind") in ("sale", "purchase", "payment") else "sale"
+    party = str(en.get("party") or "").strip()[:60]
+    if not party:
+        return {"sale": "Kis party ko diya?", "purchase": "Kis supplier se aaya?",
+                "payment": "Kis se payment mili?"}[kind]
+    method = str(en.get("method") or "cash")[:12]
+    paid = _int(en.get("paid")) or 0
+    if kind == "payment":
+        if paid <= 0:
+            return f"{party} se kitni raqam mili?"
+        f = {"doc_type": "told", "bill_no": None, "party": party, "lines": [], "total": 0, "total_in_words": None,
+             "payments": [{"method": method, "amount": paid}], "balance": -paid, "signed": False, "unclear": []}
+        owes = next((b["balance"] for b in ledger.buyers(store.entries()) if b["name"].lower() == party.lower()), None)
+        after = f"\nIs ke baad {party} ka baqi: {rs(max(owes - paid, 0))}" if owes is not None else ""
+        return {"kind": kind, "fields": f, "summary": {"kind": kind, "party": party, "paid": paid},
+                "readback": f"Ye entry save karun?\n\n{_card(f, party, kind)}{after}",
+                "spoken": f"{_speak_name(party)} se {paid} rupay {method} mile. Save kar doon?",
+                "readback_only": True}
+    lines = []
+    for ln in en.get("lines") or []:
+        item = str(ln.get("item") or "").strip()[:60]
+        q, r, a = _int(ln.get("qty")), _int(ln.get("rate")), _int(ln.get("amount"))
+        if a is None and q is not None and r is not None:
+            a = q * r
+        if not item or a is None:
+            return f"{item or 'Maal'} ka rate ya total kya tha?"
+        lines.append({"desc": item, "qty": q, "unit": ln.get("unit") or ("bag" if q else None), "rate": r, "amount": a})
+    if not lines:
+        return "Kya maal tha? Kitne bag aur kis rate par?"
+    total = sum(x["amount"] for x in lines)
+    if paid > total:
+        return f"Total {rs(total)} hai lekin payment {rs(paid)} bata rahe hain. Sahi raqam kya hai?"
+    f = {"doc_type": "told", "bill_no": None, "party": party, "lines": lines, "total": total, "total_in_words": None,
+         "payments": [{"method": method, "amount": paid}] if paid else [], "balance": total - paid,
+         "signed": False, "unclear": []}
+    udh = total - paid if kind == "sale" else None
+    items = ", ".join(f"{x['qty'] or ''} {x['unit'] or ''} {x['desc']}".strip() +
+                      (f" {x['rate']} ke rate par" if x["rate"] else "") for x in lines)
+    to_from = "ko" if kind == "sale" else "se"
+    spoken = (f"{_speak_name(party)} {to_from} {items}. Total {total} rupay." +
+              (f" {paid} rupay {method}," if paid else "") +
+              (f" baqi {udh} rupay udhaar." if udh else (" Poori payment ho gayi." if kind == "sale" else "")) +
+              " Save kar doon?")
+    return {"kind": kind, "fields": f, "summary": {"kind": kind, "party": party, "lines": lines, "paid": paid},
+            "readback": "Ye entry save karun?\n\n" + _card(f, party, kind, udh), "spoken": spoken}
+
+
+def _save_pending(sender: str, label: str, spoken: bool, heard: str = "") -> None:
+    p = store.get_pending(sender)
+    if not p:
+        _say(sender, "Abhi koi entry save hone ke liye ruki hui nahi hai.", spoken, heard=heard)
+        return
+    store.clear_pending(sender)
+    from . import app  # already loaded (app imports bot)
+    e = app.book_told(p["fields"], p["kind"], label, sender, f"{CHANNEL} {'voice' if spoken else 'chat'}")
+    warn = "".join(f"\nNote: {w}" for w in e.get("warnings") or [])
+    card = _card(e["fields"], e.get("party_key") or "", e["kind"], ledger.entry_udhaar(e) if e["kind"] == "sale" else None,
+                 e.get("due_date"))
+    _say(sender, f"Saved in the khata.\n\n{card}{warn}", spoken, heard=heard,
+         speech="Entry save ho gayi." + (" Ek baat note kar lein: " + e["warnings"][0] if e.get("warnings") else ""))
 
 
 # ---------- actions (asked for in plain words; code checks the role) ----------

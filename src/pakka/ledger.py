@@ -58,11 +58,14 @@ def summary(entries: list[dict], today: date | None = None) -> dict:
     for e in entries:
         if e.get("status") == "needs_check":
             s["needs_check"] += 1
-        if not is_booked(e) or e.get("kind") != "sale":
+        if not is_booked(e) or e.get("kind") not in ("sale", "payment"):
             continue
         if datetime.fromisoformat(e["created_at"]).astimezone(PKT).date() != today:
             continue
         f = e["fields"]
+        if e.get("kind") == "payment":  # money received against older credit
+            s["received"] += sum(_int(p.get("amount")) or 0 for p in f.get("payments") or [])
+            continue
         s["parchis"] += 1
         s["sales"] += _int(f.get("total")) or 0
         s["received"] += sum(_int(p.get("amount")) or 0 for p in f.get("payments") or [])
@@ -74,7 +77,7 @@ def buyers(entries: list[dict], today: date | None = None) -> list[dict]:
     today = today or now_pkt().date()
     out: dict[str, dict] = {}
     for e in sorted(entries, key=lambda x: x["created_at"]):
-        if not is_booked(e) or e.get("kind") != "sale":
+        if not is_booked(e) or e.get("kind") not in ("sale", "payment"):
             continue
         name = e.get("party_key") or e["fields"].get("party") or "Unknown"
         b = out.setdefault(name, {"name": name, "balance": 0, "entries": [], "next_due": None, "overdue": False})

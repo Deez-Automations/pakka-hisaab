@@ -274,7 +274,11 @@ function evText(ev){return({parchi_received:`Parchi received${ev.party?" from "+
   owner_corrected:`Owner fixed a parchi (${ev.was} to ${ev.now})`,retake_requested:"Asked staff for a new photo",
   reminders_approved:`${ev.count} reminders approved`,demo_seeded:"Demo data loaded",
   phone_joined:`A ${ev.role||""} phone joined the bot`,media_download_failed:"A photo could not be downloaded",
-  whatsapp_send_failed:"A message could not be sent"})[ev.kind]||ev.kind}
+  whatsapp_send_failed:"A message could not be sent",
+  entry_told:`${ev.kind==="payment"?"Payment":ev.kind==="purchase"?"Purchase":"Sale"} told by ${/voice/.test(ev.via||"")?"voice":"chat"}${ev.party?" ("+ev.party+")":""}, confirmed by sender`,
+  business_reset:"Khata reset",pin_changed:"Dashboard PIN changed",business_created:"Business opened",
+  voice_failed:"A voice note could not be heard",voice_reply_failed:"A voice reply could not be sent",
+  assistant_failed:"Assistant was unavailable for a moment"})[ev.kind]||ev.kind}
 
 function vCheck(){
   const q=S.entries.filter(e=>e.status==="needs_check"||e.status==="retake_requested");

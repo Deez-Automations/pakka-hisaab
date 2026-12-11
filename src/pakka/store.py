@@ -254,3 +254,19 @@ def wipe_business(biz: str) -> int:
         if "LastEvaluatedKey" not in r:
             return n
         kw["ExclusiveStartKey"] = r["LastEvaluatedKey"]
+
+
+def put_pending(uid: str, data: dict) -> None:
+    _table.put_item(Item={"pk": GPK, "sk": f"PENDING#{uid}", "biz": BIZ, "at": now_iso(),
+                          "data": json.dumps(data, ensure_ascii=False)})
+
+
+def get_pending(uid: str) -> dict | None:
+    it = _table.get_item(Key={"pk": GPK, "sk": f"PENDING#{uid}"}).get("Item")
+    if not it or it.get("biz") != BIZ:
+        return None
+    return json.loads(it["data"])
+
+
+def clear_pending(uid: str) -> None:
+    _table.delete_item(Key={"pk": GPK, "sk": f"PENDING#{uid}"})
