@@ -44,7 +44,12 @@ shop slang. Work out what they mean; never ask them to use a command or a specia
   "staff ka pin 1234 kar do" -> change_pin with pin_for staff. ; "link bhejo" -> dashboard_link
 - "naye bande ko add karna hai" / "staff ka link" -> invite_links
 - "yaad dihani bhej do" / "jinho ne paisa dena hai unko bolo" -> reminders (the owner then taps approve)
-- "haan" / "theek hai save karo" / "sahi hai" right after you read an entry back -> confirm_pending. ONLY a plain
+- "atif ko yaad dila do" / "demo traders ko abhi se reminder bhej do, due date se pehle" -> remind_buyer with
+  "party" = that buyer (code asks the owner to confirm, and says so if the due date has not come yet)
+- "dashboard" / "link do" / "dashboard kaise kholun" / "pin kya hai" -> dashboard_link (link + their PIN).
+  Set pin_for "staff" ONLY when the owner asks about the STAFF's dashboard or PIN; otherwise leave it owner.
+- "haan" / "theek hai save karo" / "haan bhej do" / "sahi hai" right after a readback or a question waiting in
+  FACTS (entry_waiting_for_their_yes: an entry, a correction or a reminder) -> confirm_pending. ONLY a plain
   yes is a confirmation. A message about a different sale or payment is a NEW record_entry (it replaces the
   waiting one), never confirm_pending.
 - "nahi" / "cancel" / "rehne do" about a pending entry -> cancel_pending; a correction ("nahi 12 bag the")
@@ -72,6 +77,10 @@ FIXING AN ENTRY: fill "fix" with entry_id (from FACTS), and only what changes: l
 with qty, rate or amount), total, party, bill_no. Never change a number they did not mention. Code re-checks
 the maths and shows before and after for them to confirm.
 
+VOICE NOTES can be long, emotional or rambling ("yaar aaj bara thaka hua hoon, wo Atif aaya tha..."). Find what
+they actually want. If one message holds two requests, pick the action for the main one (anything with money
+first) and put ONE short line about the other in "note" (for example the answer to their question from FACTS).
+
 RECORDING AN ENTRY: fill "entry" with what they said: kind (sale, purchase or payment), party, lines (item, qty,
 unit, rate, amount if they said a line total), paid (money received or paid now) and method. Use null for
 anything not said; never invent a rate, quantity or name. "50" next to cash in a lakh-sized sale means 50,000;
@@ -96,7 +105,7 @@ HOW TO REPLY
 
 ACTIONS = {
     "owner": ["none", "record_entry", "fix_entry", "confirm_pending", "cancel_pending", "today", "reminders",
-              "dashboard_link", "switch_to_staff", "show_pin", "change_pin",
+              "dashboard_link", "switch_to_staff", "show_pin", "change_pin", "remind_buyer",
               "invite_links", "ask_new_photo", "clear_chat", "delete_everything", "help"],
     "buyer": ["none", "clear_chat", "help"],
     "staff": ["none", "record_entry", "fix_entry", "confirm_pending", "cancel_pending", "switch_to_owner",
@@ -133,6 +142,8 @@ _TOOL = {"tools": [{"toolSpec": {
         "heard": {"type": "string", "description": "Voice notes only: what they said, cleaned up, in Roman Urdu."},
         "entry": _ENTRY,
         "pin": {"type": "string", "description": "change_pin only: the 4 digits they chose."},
+        "party": {"type": "string", "description": "remind_buyer: which buyer."},
+        "note": {"type": "string", "description": "Optional one short line said after the action (second request)."},
         "pin_for": {"type": "string", "enum": ["owner", "staff"]},
         "fix": {"type": "object", "properties": {
             "entry_id": {"type": "string"},
@@ -232,7 +243,8 @@ def route(uid: str, role: str, name: str, shop: str, text: str, voice: bool = Fa
     return {"action": action, "reply": reply, "heard": clean(str(out.get("heard") or "")),
             "entry": out.get("entry") if isinstance(out.get("entry"), dict) else None,
             "fix": out.get("fix") if isinstance(out.get("fix"), dict) else None,
-            "pin": str(out.get("pin") or ""), "pin_for": out.get("pin_for") or "owner"}
+            "pin": str(out.get("pin") or ""), "pin_for": out.get("pin_for") or "owner",
+            "party": str(out.get("party") or ""), "note": clean(str(out.get("note") or ""))}
 
 
 EXPLAIN = """You turn one chat message from Ayesha (a Pakistani shop's female khata assistant) into what she would

@@ -626,10 +626,14 @@ def _understand(sender: str, who: str, label: str, text: str, spoken: bool) -> N
         _switch(sender, who, action.rsplit("_", 1)[1])
     elif action == "change_pin":
         _change_pin(sender, who, res.get("pin", ""), res.get("pin_for", "owner"))
+    elif action == "remind_buyer" and who == "owner":
+        _remind_one(sender, res.get("party", ""), spoken, heard)
     else:
         if spoken and heard:
             _safe_send(T.send_text, sender, f"Aap ne kaha: {heard}")
-        _do(sender, who, action)
+        _do(sender, who, action, res.get("pin_for", "owner"))
+    if action != "none" and res.get("note") and res["note"] != res.get("reply"):
+        _safe_send(T.send_text, sender, res["note"])  # the second thing they asked in the same message
 
 
 _YES = re.compile(r"^(haan|han|haa|ha|hn|ji|jee|g|yes|yep|ok|okay|theek|thik|sahi|bilkul|done|save|kar|karo|do|de|"
@@ -760,6 +764,16 @@ def _save_pending(sender: str, label: str, spoken: bool, heard: str = "", who: s
         return
     store.clear_pending(sender)
     from . import app  # already loaded (app imports bot)
+    if p.get("remind"):
+        r = p["remind"]
+        b = buyer()
+        to = b or owner() or sender
+        text = r["text"] if b else f"[Preview: buyer ki chat abhi nahi judi. {r['buyer']} ko ye jata:]\n{r['text']}"
+        ok = bool(_safe_send(T.send_text, to, text))
+        store.add_event("reminder_sent", {"by": "Owner", "buyer": r["buyer"], "early": r.get("early", False)})
+        _say(sender, f"{'Bhej diya' if ok else 'Bhej nahi saki'}: {r['buyer']} ko reminder"
+             f"{' (due date se pehle)' if r.get('early') else ''}.", spoken, heard=heard)
+        return
     if p.get("fix"):
         e = app.resolve(p["entry_id"], "accept", p["patch"], f"{label} (chat)")
         done = "Correction save ho gayi. Hisaab ab match karta hai." if e["status"] == "resolved" else \
@@ -782,7 +796,7 @@ def _save_pending(sender: str, label: str, spoken: bool, heard: str = "", who: s
 
 # ---------- actions (asked for in plain words; code checks the role) ----------
 
-def _do(sender: str, who: str, action: str) -> None:
+def _do(sender: str, who: str, action: str, pin_for: str = "owner") -> None:
     help_text = (HELP_OWNER if who == "owner" else HELP_STAFF).format(shop=_CTX["shop"], url=dash_url())
     if action == "clear_chat":
         store.clear_chat(sender)
@@ -792,17 +806,16 @@ def _do(sender: str, who: str, action: str) -> None:
         _safe_send(T.send_text, sender, f"Nayi chat. Main Ayesha hoon, {_CTX['shop']} ki khata assistant. "
                                         "Bataiye kya karna hai? (Khata wesa hi hai, sirf chat saaf hui hai.)")
         return
-    if action == "show_pin":
-        if who == "owner":
-            _safe_send(T.send_text, sender, f"Owner PIN: {store.get_pin(store.BIZ, 'owner')}\n"
-                                            f"Staff PIN: {store.get_pin(store.BIZ, 'staff')}\n"
-                                            f"Dashboard: {dash_url()}\nBadalna ho to bata dein, naya 4-digit PIN kya rakhna hai.")
+    if action in ("show_pin", "dashboard_link"):
+        if who == "owner" and pin_for != "staff":
+            _safe_send(T.send_text, sender, f"Dashboard: {dash_url()}\nPIN: {store.get_pin(store.BIZ, 'owner')}\n"
+                                            "PIN badalni ho to bata dein.")
+        elif who == "owner":
+            _safe_send(T.send_text, sender, f"Staff dashboard (sirf records): {dash_url()}\n"
+                                            f"Staff PIN: {store.get_pin(store.BIZ, 'staff')}\nPIN badalni ho to bata dein.")
         else:
-            _safe_send(T.send_text, sender, f"Staff PIN: {store.get_pin(store.BIZ, 'staff')}\n"
-                                            f"Dashboard (sirf records): {dash_url()}")
-        return
-    if action == "dashboard_link" and who != "owner":
-        _safe_send(T.send_text, sender, f"Dashboard (sirf records): {dash_url()}\nStaff PIN apne owner se le lein.")
+            _safe_send(T.send_text, sender, f"Dashboard (sirf records): {dash_url()}\n"
+                                            f"PIN: {store.get_pin(store.BIZ, 'staff')}\nPIN badalni ho to owner se kahein.")
         return
     if who != "owner" or action == "help":
         _safe_send(T.send_text, sender, help_text)
@@ -881,9 +894,56 @@ def _reset_business(sender: str) -> None:
 
 # ---------- outbound reminders (only after owner approval) ----------
 
+def _nice_date(iso: str | None) -> str:
+    from datetime import date as _d
+    try:
+        d = _d.fromisoformat(iso or "")
+        return f"{d.day} {d.strftime('%B')}"
+    except ValueError:
+        return iso or ""
+
+
+def warm_reminder(name: str, amount: int, due: str | None, early: bool) -> str:
+    """The message a buyer receives: warm, short, numbers from the ledger (code), never from the model."""
+    who = _speak_name(name)
+    if early:
+        body = (f"{_CTX['shop']} ki taraf se ek chhoti si yaad dihani: aap ki {rs(amount)} ki payment "
+                f"{_nice_date(due)} ko due hogi. Abhi waqt hai, bas pehle se bata diya taake aap ko aasani rahe.")
+    else:
+        body = (f"{_CTX['shop']} ki taraf se yaad dihani: aap ki {rs(amount)} ki payment {_nice_date(due)} ko due "
+                f"{'thi' if due and due < ledger.now_pkt().date().isoformat() else 'hai'}. Jab suhoolat ho, ada kar dijiye.")
+    return (f"Assalam o Alaikum {who} sahab, umeed hai aap khairiyat se honge.\n{body}\n"
+            f"Shukriya! (Ayesha, {_CTX['shop']} ki AI assistant)")
+
+
 def reminder_text(r: dict) -> str:
-    return (f"Assalam o Alaikum {r['buyer']}. This is a reminder from {_CTX['shop']}: "
-            f"{rs(r['amount'])} is due on {r['due']}. Thank you. (Ayesha, khata assistant, a bot)")
+    return warm_reminder(r["buyer"], r["amount"], r.get("due"), False)
+
+
+def _remind_one(sender: str, party: str, spoken: bool, heard: str) -> None:
+    """One buyer, any time (also before the due date). Always asks the owner first (rule 3)."""
+    import difflib
+    owing = [b for b in ledger.buyers(store.entries()) if b["balance"] > 0]
+    names = [b["name"] for b in owing]
+    key = (party or "").strip().lower()
+    hit = [n for n in names if key and key in n.lower()] or \
+        difflib.get_close_matches(party or "", names, n=1, cutoff=0.5)
+    if not hit:
+        _say(sender, f"{party or 'Is buyer'} ka koi baqi nahi mila, reminder ki zaroorat nahi.", spoken, heard=heard)
+        return
+    b = next(x for x in owing if x["name"] == hit[0])
+    due = b.get("next_due")
+    early = bool(due) and due > ledger.now_pkt().date().isoformat()
+    msg = warm_reminder(b["name"], b["balance"], due, early)
+    q = (f"{b['name']} ki {rs(b['balance'])} ki payment {_nice_date(due)} ko due hai, abhi due date nahi aayi. "
+         f"Phir bhi pehle se reminder bhej doon?" if early else
+         f"{b['name']} ka {rs(b['balance'])} baqi hai (due {_nice_date(due)}). Reminder bhej doon?")
+    store.put_pending(sender, {"remind": {"buyer": b["name"], "amount": b["balance"], "due": due, "early": early,
+                                          "text": msg},
+                               "summary": {"reminder_to": b["name"], "amount": b["balance"], "early": early},
+                               "readback": f"{q}\n\nYe message jayega:\n{msg}"})
+    _say(sender, f"{q}\n\nYe message jayega:\n{msg}", spoken, [("entry:save", "Haan, bhej do"),
+                                                                ("entry:cancel", "Nahi")], heard, speech=q)
 
 
 def send_reminders(approved_by: str, keys: list[str] | None = None) -> int:

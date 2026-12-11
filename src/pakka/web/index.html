@@ -282,6 +282,7 @@ function evText(ev){return({parchi_received:`Parchi received${ev.party?" from "+
   phone_joined:`A ${ev.role||""} phone joined the bot`,media_download_failed:"A photo could not be downloaded",
   whatsapp_send_failed:"A message could not be sent",
   entry_told:`${ev.kind==="payment"?"Payment":ev.kind==="purchase"?"Purchase":"Sale"} told by ${/voice/.test(ev.via||"")?"voice":"chat"}${ev.party?" ("+ev.party+")":""}, confirmed by sender`,
+  reminder_sent:`Reminder sent to ${ev.buyer||"a buyer"}${ev.early?" (before due date)":""}, approved by owner`,
   business_reset:"Khata reset",pin_changed:"Dashboard PIN changed",business_created:"Business opened",
   voice_failed:"A voice note could not be heard",voice_reply_failed:"A voice reply could not be sent",
   assistant_failed:"Assistant was unavailable for a moment"})[ev.kind]||ev.kind}
