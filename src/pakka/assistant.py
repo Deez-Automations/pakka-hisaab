@@ -47,9 +47,12 @@ shop slang. Work out what they mean; never ask them to use a command or a specia
   EVERY buyer who owes, including those whose due date has not come yet, and asks the owner to confirm
 - "atif ko yaad dila do" / "demo traders ko abhi se reminder bhej do, due date se pehle" -> remind_buyer with
   "party" = that buyer (code asks the owner to confirm, and says so if the due date has not come yet)
-- "atif ko due date se 2 din pehle bata dena" / "sab buyers ko 1 din pehle yaad dilana" / "rehman ko due wale
-  din hi batana" -> set_reminder_plan: "party" (or "all") and "days_before" (0 = on the due date). This changes
-  WHEN the reminder goes, never the due date itself.
+- REMINDER TIMING (set_reminder_plan; "party" = a buyer or "all"). It changes WHEN the reminder goes, never the
+  due date. Each buyer's current setting is in FACTS (reminder_days_before; the default is 2 days before due).
+  Absolute: "atif ko due date se 2 din pehle" / "due wale din" -> days_before (0 = on the due date).
+  Relative to what is set now: "jo reminder set hai us se ek din pehle" / "ek din aur jaldi" -> shift_days 1;
+  "ek din der se" / "ek din baad" -> shift_days -1. Use shift_days whenever they talk about the reminder date
+  that is already set; use days_before when they say how many days before the DUE DATE.
 - Requests to MOVE or extend a due date ("sab ki due date ek din aage kar do") -> action none: explain kindly
   that agreed due dates are not changed by chat, so the khata stays trustworthy; offer to change when the
   reminder goes instead, or to correct the entry on the dashboard if the date was written wrong.
@@ -161,7 +164,9 @@ _TOOL = {"tools": [{"toolSpec": {
         "entry": _ENTRY,
         "pin": {"type": "string", "description": "change_pin only: the 4 digits they chose."},
         "party": {"type": "string", "description": "remind_buyer / set_reminder_plan: which buyer, or 'all'."},
-        "days_before": {"type": "integer", "description": "set_reminder_plan: days before the due date (0 = that day)."},
+        "days_before": {"type": "integer", "description": "set_reminder_plan: days before the DUE date (0 = that day)."},
+        "shift_days": {"type": "integer", "description": "set_reminder_plan: move the CURRENT reminder this many days "
+                                                         "earlier (negative = later)."},
         "note": {"type": "string", "description": "Optional one short line said after the action (second request)."},
         "pin_for": {"type": "string", "enum": ["owner", "staff"]},
         "fix": {"type": "object", "properties": {
@@ -212,6 +217,7 @@ def _facts(role: str, name: str, shop: str, pending: dict | None) -> dict:
     plans = store.reminder_plans()
     f["buyer_balances"] = [{"buyer": b["name"], "owes_rs": b["balance"], "overdue": b["overdue"],
                             "next_due": b.get("next_due"),
+                            "reminder_days_before": plans.get(b["name"], ledger.DEFAULT_REMIND_DAYS),
                             "reminder_goes_on": ledger.remind_on(b.get("next_due"),
                                                                  plans.get(b["name"], ledger.DEFAULT_REMIND_DAYS))}
                            for b in ledger.buyers(es) if b["balance"]][:30]
@@ -268,7 +274,7 @@ def route(uid: str, role: str, name: str, shop: str, text: str, voice: bool = Fa
             "fix": out.get("fix") if isinstance(out.get("fix"), dict) else None,
             "pin": str(out.get("pin") or ""), "pin_for": out.get("pin_for") or "owner",
             "party": str(out.get("party") or ""), "note": clean(str(out.get("note") or "")),
-            "days_before": out.get("days_before")}
+            "days_before": out.get("days_before"), "shift_days": out.get("shift_days")}
 
 
 EXPLAIN = """You turn one chat message from Ayesha (a Pakistani shop's female khata assistant) into what she would

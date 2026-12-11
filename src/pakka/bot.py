@@ -664,7 +664,7 @@ def _understand_inner(sender: str, who: str, label: str, text: str, spoken: bool
     elif action == "reminders" and who == "owner":
         _remind_all(sender, spoken, heard)
     elif action == "set_reminder_plan" and who == "owner":
-        _plan_reminders(sender, res.get("party", ""), res.get("days_before"), spoken, heard)
+        _plan_reminders(sender, res.get("party", ""), res.get("days_before"), spoken, heard, res.get("shift_days"))
     elif action in ("premium_voice_on", "premium_voice_off") and who == "owner":
         on = action.endswith("_on")
         store.set_flag("premium_voice", on)
@@ -808,9 +808,9 @@ def _save_pending(sender: str, label: str, spoken: bool, heard: str = "", who: s
     store.clear_pending(sender)
     from . import app  # already loaded (app imports bot)
     if p.get("plan"):
-        for name in p["plan"]["buyers"]:
-            store.set_reminder_plan(name, p["plan"]["days"], "Owner")
-        store.add_event("reminder_plan_set", {"by": "Owner", "buyers": len(p["plan"]["buyers"]), "days": p["plan"]["days"]})
+        for name, n in p["plan"]["days_by_buyer"].items():
+            store.set_reminder_plan(name, int(n), "Owner")
+        store.add_event("reminder_plan_set", {"by": "Owner", "buyers": len(p["plan"]["days_by_buyer"])})
         _say(sender, f"Set ho gaya. Main yaad rakhoongi, aur us din subah aap se poochh kar reminder bhejoongi.",
              spoken, heard=heard)
         return
@@ -977,12 +977,14 @@ def reminder_text(r: dict) -> str:
     return warm_reminder(r["buyer"], r["amount"], r.get("due"), False)
 
 
-def _plan_reminders(sender: str, party: str, days, spoken: bool, heard: str) -> None:
-    """WHEN a buyer's reminder goes (n days before the due date). Due dates never change. Owner confirms first."""
+def _plan_reminders(sender: str, party: str, days, spoken: bool, heard: str, shift=None) -> None:
+    """WHEN a buyer's reminder goes: n days before the due date (absolute) or the current reminder moved by
+    `shift` days (relative, per buyer). Due dates never change. Code does the date maths; owner confirms."""
     import difflib
-    days = _int(days)
-    if days is None or not 0 <= days <= 30:
-        _say(sender, "Due date se kitne din pehle batana hai? (0 se 30 din)", spoken, heard=heard)
+    days, shift = _int(days), _int(shift)
+    if shift is None and (days is None or not 0 <= days <= 30):
+        _say(sender, "Due date se kitne din pehle batana hai? Ya jo reminder set hai, us se kitne din pehle?",
+             spoken, heard=heard)
         return
     owing = [b for b in ledger.buyers(store.entries()) if b["balance"] > 0 and b.get("next_due")]
     names = [b["name"] for b in owing]
@@ -996,19 +998,33 @@ def _plan_reminders(sender: str, party: str, days, spoken: bool, heard: str) -> 
         _say(sender, f"{party or 'Is buyer'} ka koi baqi nahi mila jis ki due date ho.", spoken, heard=heard)
         return
     plans = store.reminder_plans()
-    rows = []
+
+    def rule(n: int) -> str:
+        return "due wale din" if n == 0 else f"due se {n} din pehle"
+    rows, new_days, bad = [], {}, []
     for b in chosen:
-        old = ledger.remind_on(b["next_due"], plans.get(b["name"], ledger.DEFAULT_REMIND_DAYS))
-        new = ledger.remind_on(b["next_due"], days)
-        when = "due wale din" if days == 0 else f"{days} din pehle"
-        rows.append(f"- {b['name']} (due {_nice_date(b['next_due'])}): pehle {_nice_date(old)} ko jaana tha, "
-                    f"ab {_nice_date(new)} ko jayega ({when})")
+        cur = plans.get(b["name"], ledger.DEFAULT_REMIND_DAYS)
+        new = cur + shift if shift is not None else days
+        if not 0 <= new <= 30:
+            bad.append(b["name"])
+            continue
+        old_on, new_on = ledger.remind_on(b["next_due"], cur), ledger.remind_on(b["next_due"], new)
+        move = ("koi badlao nahi" if new == cur else f"{new - cur} din jaldi" if new > cur else f"{cur - new} din der se")
+        rows.append(f"- {b['name']} (due {_nice_date(b['next_due'])}): abhi {rule(cur)} ({_nice_date(old_on)}) -> "
+                    f"naya {rule(new)} ({_nice_date(new_on)}), {move}")
+        if new != cur:
+            new_days[b["name"]] = new
+    if bad and not rows:
+        _say(sender, "Itna peeche ya aage reminder nahi ja sakta (due date ke din se 30 din pehle tak).", spoken, heard=heard)
+        return
+    if not new_days:
+        _say(sender, "Ye pehle se yahi set hai, kuch badalne ki zaroorat nahi.\n" + "\n".join(rows), spoken, heard=heard)
+        return
     q = "Reminder ka waqt badal doon? Due date wahi rahegi.\n" + "\n".join(rows)
-    store.put_pending(sender, {"plan": {"buyers": [b["name"] for b in chosen], "days": days},
-                               "summary": {"reminder_timing_for": [b["name"] for b in chosen], "days_before": days},
-                               "readback": q})
+    store.put_pending(sender, {"plan": {"days_by_buyer": new_days},
+                               "summary": {"reminder_timing_change": new_days}, "readback": q})
     _say(sender, q, spoken, [("entry:save", "Haan, set kar do"), ("entry:cancel", "Nahi")], heard,
-         speech=f"{len(chosen)} buyer ka reminder ab due date se {days} din pehle jayega. Set kar doon?")
+         speech=f"{len(new_days)} buyers ke reminder ka waqt badal raha hai, due date wahi rahegi. Set kar doon?")
 
 
 def morning() -> int:
