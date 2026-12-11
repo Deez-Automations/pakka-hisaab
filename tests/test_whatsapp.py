@@ -59,7 +59,7 @@ class Bot(unittest.TestCase):
 
     def test_unknown_sender_ignored_before_any_storage(self):
         called = []
-        bot._handle_message({"from": "929999999999", "id": "x", "type": "text", "text": {"body": "hi"}},
+        bot.handle_message({"from": "929999999999", "id": "x", "type": "text", "text": {"body": "hi"}},
                             {}, "https://x/", lambda *a: called.append(a), lambda *a: called.append(a))
         self.assertEqual(called, [])
 
