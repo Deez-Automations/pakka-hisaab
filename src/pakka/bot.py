@@ -16,10 +16,10 @@ from __future__ import annotations
 
 import os
 
-from . import ledger, store, twilio_wa, whatsapp as wa
+from . import ledger, store, twilio_wa, vonage_wa, whatsapp as wa
 
-# Transport: Twilio sandbox if configured (no Facebook needed), else Meta Cloud API.
-T = twilio_wa if twilio_wa.configured() else wa
+# Transport: Vonage sandbox, then Twilio sandbox (neither needs Facebook), else Meta Cloud API.
+T = vonage_wa if vonage_wa.configured() else twilio_wa if twilio_wa.configured() else wa
 
 OWNER = wa.digits(os.environ.get("OWNER_NUMBER"))
 STAFF = {wa.digits(x) for x in os.environ.get("STAFF_NUMBERS", "").split(",") if wa.digits(x)}
@@ -121,7 +121,8 @@ def handle_message(m: dict, names: dict, url: str, process_photo, resolve) -> No
         media = m.get(mtype) or {}
         try:
             data, fmt = T.download_media(media.get("id", ""))
-        except wa.WhatsAppError:
+        except wa.WhatsAppError as ex:
+            store.add_event("media_download_failed", {"by": "system", "error": str(ex)[:300]})
             _safe_send(T.send_text, sender, "I can only read photos of parchis (JPG or PNG). " + RETAKE_TIPS)
             return
         e = process_photo(data, fmt, kind_from_caption(media.get("caption")), label, None, sender)

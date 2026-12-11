@@ -107,3 +107,59 @@ class Twilio(unittest.TestCase):
         from pakka import twilio_wa as tw
         with self.assertRaises(wa.WhatsAppError):
             tw.download_media("https://evil.example/steal")
+
+
+class Vonage(unittest.TestCase):
+    @staticmethod
+    def jwt(raw: bytes, secret="sig", iat=None, tamper=False):
+        import base64
+        import time as _t
+        enc = lambda d: base64.urlsafe_b64encode(json.dumps(d).encode()).rstrip(b"=").decode()
+        h, p = enc({"alg": "HS256", "typ": "JWT"}), enc({"iat": int(iat or _t.time()), "iss": "Vonage",
+                                                         "payload_hash": hashlib.sha256(raw + (b"x" if tamper else b"")).hexdigest()})
+        s = base64.urlsafe_b64encode(hmac.new(secret.encode(), f"{h}.{p}".encode(), hashlib.sha256).digest()).rstrip(b"=").decode()
+        return f"Bearer {h}.{p}.{s}"
+
+    def test_jwt(self):
+        from pakka import vonage_wa as vg
+        raw = b'{"message_type":"text"}'
+        self.assertTrue(vg.valid_jwt(self.jwt(raw), raw, "sig"))
+        self.assertFalse(vg.valid_jwt(self.jwt(raw, "other"), raw, "sig"))
+        self.assertFalse(vg.valid_jwt(self.jwt(raw, tamper=True), raw, "sig"))
+        self.assertFalse(vg.valid_jwt(self.jwt(raw, iat=1), raw, "sig"))
+        self.assertFalse(vg.valid_jwt(None, raw, "sig"))
+        self.assertFalse(vg.valid_jwt("Bearer junk", raw, "sig"))
+
+    def test_secret_path(self):
+        from pakka import vonage_wa as vg
+        self.assertTrue(vg.path_ok("/vonage/abc123", "abc123"))
+        self.assertTrue(vg.path_ok("/vonage/abc123/status", "abc123"))
+        self.assertFalse(vg.path_ok("/vonage/abc124", "abc123"))
+        self.assertFalse(vg.path_ok("/vonage/", ""))
+
+    def test_wrong_path_is_404(self):
+        ev = {"requestContext": {"http": {"method": "POST"}, "domainName": "example.test"},
+              "rawPath": "/vonage/guess", "headers": {}, "body": "{}"}
+        self.assertEqual(app.handler(ev, None)["statusCode"], 404)
+
+    def test_to_message(self):
+        from pakka import vonage_wa as vg
+        m, names = vg.to_message({"from": "920000000002", "message_uuid": "u1", "message_type": "image",
+                                  "image": {"url": "https://api-us.nexmo.com/v3/media/x", "caption": "purchase"},
+                                  "profile": {"name": "Bilal"}})
+        self.assertEqual((m["from"], m["id"], m["type"], m["image"]["caption"]), ("920000000002", "vg-u1", "image", "purchase"))
+        self.assertEqual(names, {"920000000002": "Bilal"})
+        m, _ = vg.to_message({"from": "920000000001", "message_uuid": "u2", "message_type": "text", "text": "yes"})
+        self.assertEqual(m["text"]["body"], "yes")
+        m, _ = vg.to_message({"from": "920000000001", "message_uuid": "u3", "message_type": "reply",
+                              "reply": {"id": "remind:approve", "title": "Yes"}})
+        self.assertEqual(m["interactive"]["button_reply"]["id"], "remind:approve")
+
+    def test_media_host_and_type(self):
+        from pakka import vonage_wa as vg
+        with self.assertRaises(wa.WhatsAppError):
+            vg.download_media("https://evil.example/x")
+        with self.assertRaises(wa.WhatsAppError):
+            vg.download_media("http://api-us.nexmo.com/v3/media/x")
+        self.assertEqual(vg._sniff(b"\xff\xd8\xff\xe0rest"), "jpeg")
+        self.assertIsNone(vg._sniff(b"<html>"))

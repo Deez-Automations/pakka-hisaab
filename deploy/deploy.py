@@ -123,24 +123,30 @@ def package() -> bytes:
 META_FILE = Path.home() / ".pakka" / "meta.env"
 VERIFY_FILE = Path.home() / ".pakka" / "wa-verify-token.txt"
 TWILIO_FILE = Path.home() / ".pakka" / "twilio.env"
+VONAGE_FILE = Path.home() / ".pakka" / "vonage.env"
+VONAGE_TOKEN_FILE = Path.home() / ".pakka" / "vonage-webhook-token.txt"
 META_KEYS = ("META_APP_SECRET", "WHATSAPP_PHONE_NUMBER_ID", "WHATSAPP_TOKEN", "OWNER_NUMBER",
              "STAFF_NUMBERS", "DEMO_BUYER_NUMBER", "WA_GRAPH_VERSION",
-             "TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_WHATSAPP_FROM")
+             "TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_WHATSAPP_FROM",
+             "VONAGE_API_KEY", "VONAGE_API_SECRET", "VONAGE_SIGNATURE_SECRET", "VONAGE_WHATSAPP_FROM")
 
 
 def meta_env() -> dict:
     """WhatsApp secrets from ~/.pakka/meta.env (outside the repo) plus a generated verify token."""
     if not VERIFY_FILE.exists():
         VERIFY_FILE.write_text(secrets.token_urlsafe(24), encoding="utf-8")
-    out = {"WA_VERIFY_TOKEN": VERIFY_FILE.read_text(encoding="utf-8").strip()}
-    for f in (META_FILE, TWILIO_FILE):
+    if not VONAGE_TOKEN_FILE.exists():
+        VONAGE_TOKEN_FILE.write_text(secrets.token_urlsafe(24), encoding="utf-8")
+    out = {"WA_VERIFY_TOKEN": VERIFY_FILE.read_text(encoding="utf-8").strip(),
+           "VONAGE_WEBHOOK_TOKEN": VONAGE_TOKEN_FILE.read_text(encoding="utf-8").strip()}
+    for f in (META_FILE, TWILIO_FILE, VONAGE_FILE):
         if not f.exists():
             continue
         for line in f.read_text(encoding="utf-8").splitlines():
             k, _, v = line.partition("=")
             if k.strip() in META_KEYS and v.strip():
                 out[k.strip()] = v.strip()
-    print("whatsapp settings:", ", ".join(sorted(k for k in out if k != "WA_VERIFY_TOKEN")) or "none yet")
+    print("whatsapp settings:", ", ".join(sorted(k for k in out if k not in ("WA_VERIFY_TOKEN", "VONAGE_WEBHOOK_TOKEN"))) or "none yet")
     return out
 
 

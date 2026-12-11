@@ -9,6 +9,7 @@ Routes
   GET  /webhook               Meta's verify handshake (verify token)
   POST /webhook               WhatsApp messages via Meta (signature-checked, then processed async)
   POST /twilio                WhatsApp messages via Twilio sandbox (signature-checked, async)
+  POST /vonage/<token>        WhatsApp messages via Vonage sandbox (secret path + signed JWT if sent, async)
 
 Parchi photos arrive ONLY through WhatsApp (webhook). The dashboard is where the owner looks,
 fixes flagged parchis and approves reminders. DEMO DATA is loaded with deploy/seed_demo.py.
@@ -29,7 +30,7 @@ import urllib.parse
 from datetime import timedelta
 from pathlib import Path
 
-from . import bot, ledger, store, twilio_wa as tw, whatsapp as wa
+from . import bot, ledger, store, twilio_wa as tw, vonage_wa as vg, whatsapp as wa
 from .checks import FAILED, UNVERIFIABLE, VERIFIED, check_parchi
 from .reader import read_with_ladder
 
@@ -244,7 +245,7 @@ def handler(event, context):
     if "requestContext" not in event and event.get("pakka_job") == "wa_inbound":
         bot.handle_webhook(event["payload"], event.get("url", ""), process_photo, resolve)
         return {"ok": True}
-    if "requestContext" not in event and event.get("pakka_job") == "tw_inbound":
+    if "requestContext" not in event and event.get("pakka_job") in ("tw_inbound", "vg_inbound"):
         bot.handle_message(event["message"], event.get("names") or {}, event.get("url", ""), process_photo, resolve)
         return {"ok": True}
     method = event.get("requestContext", {}).get("http", {}).get("method", "GET")
@@ -262,6 +263,19 @@ def handler(event, context):
             _async({"pakka_job": "tw_inbound", "message": msg, "url": _dashboard_url(event),
                     "names": {msg["from"]: params.get("ProfileName", "")[:40]}})
             return _resp(200, '<?xml version="1.0" encoding="UTF-8"?><Response></Response>', "text/xml")
+        if path.startswith("/vonage/") and method == "POST":
+            if not vg.path_ok(path):
+                return _resp(404, {"error": "not found"})
+            raw = _raw(event)
+            authz = {k.lower(): v for k, v in (event.get("headers") or {}).items()}.get("authorization")
+            if authz and not vg.valid_jwt(authz, raw):
+                return _resp(401, {"error": "bad signature"})
+            if path.rstrip("/").endswith("/status"):
+                return _resp(200, {"ok": True})
+            msg, names = vg.to_message(json.loads(raw or b"{}"))
+            if msg["from"] and msg["id"] != "vg-":
+                _async({"pakka_job": "vg_inbound", "message": msg, "url": _dashboard_url(event), "names": names})
+            return _resp(200, {"ok": True})
         if path == "/webhook" and method == "POST":
             raw = _raw(event)
             sig = {k.lower(): v for k, v in (event.get("headers") or {}).items()}.get("x-hub-signature-256")
