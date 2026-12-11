@@ -47,6 +47,14 @@ shop slang. Work out what they mean; never ask them to use a command or a specia
   EVERY buyer who owes, including those whose due date has not come yet, and asks the owner to confirm
 - "atif ko yaad dila do" / "demo traders ko abhi se reminder bhej do, due date se pehle" -> remind_buyer with
   "party" = that buyer (code asks the owner to confirm, and says so if the due date has not come yet)
+- "atif ko due date se 2 din pehle bata dena" / "sab buyers ko 1 din pehle yaad dilana" / "rehman ko due wale
+  din hi batana" -> set_reminder_plan: "party" (or "all") and "days_before" (0 = on the due date). This changes
+  WHEN the reminder goes, never the due date itself.
+- Requests to MOVE or extend a due date ("sab ki due date ek din aage kar do") -> action none: explain kindly
+  that agreed due dates are not changed by chat, so the khata stays trustworthy; offer to change when the
+  reminder goes instead, or to correct the entry on the dashboard if the date was written wrong.
+- "Jessica ki awaaz band karo" / "testing ke liye simple awaaz" -> premium_voice_off ; "Jessica wapas lao" /
+  "demo wali awaaz on" -> premium_voice_on
 - "dashboard" / "link do" / "dashboard kaise kholun" / "pin kya hai" -> dashboard_link (link + their PIN).
   Set pin_for "staff" ONLY when the owner asks about the STAFF's dashboard or PIN; otherwise leave it owner.
 - "haan" / "theek hai save karo" / "haan bhej do" / "sahi hai" right after a readback or a question waiting in
@@ -106,7 +114,8 @@ HOW TO REPLY
 
 ACTIONS = {
     "owner": ["none", "record_entry", "fix_entry", "confirm_pending", "cancel_pending", "today", "reminders",
-              "dashboard_link", "switch_to_staff", "show_pin", "change_pin", "remind_buyer",
+              "dashboard_link", "switch_to_staff", "show_pin", "change_pin", "remind_buyer", "set_reminder_plan",
+              "premium_voice_on", "premium_voice_off",
               "invite_links", "ask_new_photo", "clear_chat", "delete_everything", "help"],
     "buyer": ["none", "clear_chat", "help"],
     "staff": ["none", "record_entry", "fix_entry", "confirm_pending", "cancel_pending", "switch_to_owner",
@@ -143,7 +152,8 @@ _TOOL = {"tools": [{"toolSpec": {
         "heard": {"type": "string", "description": "Voice notes only: what they said, cleaned up, in Roman Urdu."},
         "entry": _ENTRY,
         "pin": {"type": "string", "description": "change_pin only: the 4 digits they chose."},
-        "party": {"type": "string", "description": "remind_buyer: which buyer."},
+        "party": {"type": "string", "description": "remind_buyer / set_reminder_plan: which buyer, or 'all'."},
+        "days_before": {"type": "integer", "description": "set_reminder_plan: days before the due date (0 = that day)."},
         "note": {"type": "string", "description": "Optional one short line said after the action (second request)."},
         "pin_for": {"type": "string", "enum": ["owner", "staff"]},
         "fix": {"type": "object", "properties": {
@@ -191,9 +201,13 @@ def _facts(role: str, name: str, shop: str, pending: dict | None) -> dict:
     s = ledger.summary(es)
     f["today"] = {"sales_rs": s["sales"], "credit_given_rs": s["udhaar"], "cash_received_rs": s["received"],
                   "parchis_today": s["parchis"], "parchis_waiting_for_owner_check": s["needs_check"]}
+    plans = store.reminder_plans()
     f["buyer_balances"] = [{"buyer": b["name"], "owes_rs": b["balance"], "overdue": b["overdue"],
-                            "next_due": b.get("next_due")} for b in ledger.buyers(es) if b["balance"]][:30]
-    pend = [r for r in ledger.due_reminders(es, store.sent_reminders()) if not r["sent"]]
+                            "next_due": b.get("next_due"),
+                            "reminder_goes_on": ledger.remind_on(b.get("next_due"),
+                                                                 plans.get(b["name"], ledger.DEFAULT_REMIND_DAYS))}
+                           for b in ledger.buyers(es) if b["balance"]][:30]
+    pend = [r for r in ledger.due_reminders(es, store.sent_reminders(), plans=plans) if not r["sent"]]
     f["payment_reminders_waiting_for_approval"] = [{"buyer": r["buyer"], "amount_rs": r["amount"], "due": r["due"]}
                                                    for r in pend[:10]]
     f["stock_bags"] = {x["item"]: x["bags"] for x in ledger.stock(es, store.opening_stock())}
@@ -245,7 +259,8 @@ def route(uid: str, role: str, name: str, shop: str, text: str, voice: bool = Fa
             "entry": out.get("entry") if isinstance(out.get("entry"), dict) else None,
             "fix": out.get("fix") if isinstance(out.get("fix"), dict) else None,
             "pin": str(out.get("pin") or ""), "pin_for": out.get("pin_for") or "owner",
-            "party": str(out.get("party") or ""), "note": clean(str(out.get("note") or ""))}
+            "party": str(out.get("party") or ""), "note": clean(str(out.get("note") or "")),
+            "days_before": out.get("days_before")}
 
 
 EXPLAIN = """You turn one chat message from Ayesha (a Pakistani shop's female khata assistant) into what she would

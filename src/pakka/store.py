@@ -335,3 +335,30 @@ def get_pending(uid: str) -> dict | None:
 
 def clear_pending(uid: str) -> None:
     _table.delete_item(Key={"pk": GPK, "sk": f"PENDING#{uid}"})
+
+
+
+def reminder_plans() -> dict[str, int]:
+    """{buyer: days before the due date to remind}, set by the owner in plain words."""
+    return {i["sk"].split("#", 1)[1]: int(i["days"]) for i in _query("REMPLAN#")}
+
+
+def set_reminder_plan(buyer: str, days: int, by: str) -> None:
+    _table.put_item(Item={"pk": PK, "sk": f"REMPLAN#{buyer}", "days": days, "by": by, "at": now_iso()})
+
+
+def flag(name: str, default: bool) -> bool:
+    it = _table.get_item(Key={"pk": GPK, "sk": f"FLAG#{name}"}).get("Item")
+    return bool(it["on"]) if it else default
+
+
+def set_flag(name: str, on: bool) -> None:
+    _table.put_item(Item={"pk": GPK, "sk": f"FLAG#{name}", "on": on, "at": now_iso()})
+
+
+def add_chars(n: int) -> int:
+    """Characters sent to ElevenLabs this month (free plan budget)."""
+    month = datetime.now(timezone.utc).strftime("%Y%m")
+    r = _table.update_item(Key={"pk": GPK, "sk": f"ELCHARS#{month}"}, UpdateExpression="ADD n :n",
+                           ExpressionAttributeValues={":n": n}, ReturnValues="UPDATED_NEW")
+    return int(r["Attributes"]["n"])

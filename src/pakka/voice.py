@@ -161,8 +161,11 @@ def speak(text: str, voice_id: str | None = None, engine: str | None = None) -> 
     if EL_KEY and EL_VOICE and not voice_id:
         from . import store
         try:
-            if store.rate_ok("elevenlabs", EL_PER_DAY):
-                return eleven(to_urdu_script(text) or speakable(text))
+            if store.flag("premium_voice", True) and store.rate_ok("elevenlabs", EL_PER_DAY):
+                said = to_urdu_script(text) or speakable(text)
+                audio = eleven(said)
+                store.add_chars(len(said[:EL_MAX_CHARS]))
+                return audio
         except Exception as ex:  # quota, network, bad voice: never go silent
             store.add_event("voice_reply_failed", {"by": "system", "error": f"elevenlabs: {str(ex)[:200]}"})
     _polly = _polly or boto3.client("polly", region_name=REGION)

@@ -630,6 +630,14 @@ def _understand(sender: str, who: str, label: str, text: str, spoken: bool) -> N
         _remind_one(sender, res.get("party", ""), spoken, heard)
     elif action == "reminders" and who == "owner":
         _remind_all(sender, spoken, heard)
+    elif action == "set_reminder_plan" and who == "owner":
+        _plan_reminders(sender, res.get("party", ""), res.get("days_before"), spoken, heard)
+    elif action in ("premium_voice_on", "premium_voice_off") and who == "owner":
+        on = action.endswith("_on")
+        store.set_flag("premium_voice", on)
+        used = store.add_chars(0)
+        _safe_send(T.send_text, sender, ("Jessica ki awaaz ON. " if on else "Testing wali awaaz ON (Jessica band). ") +
+                   f"Is mahine ElevenLabs par {used:,} / 10,000 characters istemal hue.")
     else:
         if spoken and heard:
             _safe_send(T.send_text, sender, f"Aap ne kaha: {heard}")
@@ -766,6 +774,13 @@ def _save_pending(sender: str, label: str, spoken: bool, heard: str = "", who: s
         return
     store.clear_pending(sender)
     from . import app  # already loaded (app imports bot)
+    if p.get("plan"):
+        for name in p["plan"]["buyers"]:
+            store.set_reminder_plan(name, p["plan"]["days"], "Owner")
+        store.add_event("reminder_plan_set", {"by": "Owner", "buyers": len(p["plan"]["buyers"]), "days": p["plan"]["days"]})
+        _say(sender, f"Set ho gaya. Main yaad rakhoongi, aur us din subah aap se poochh kar reminder bhejoongi.",
+             spoken, heard=heard)
+        return
     if p.get("remind_all"):
         b = buyer()
         to = b or owner() or sender
@@ -929,13 +944,63 @@ def reminder_text(r: dict) -> str:
     return warm_reminder(r["buyer"], r["amount"], r.get("due"), False)
 
 
-def _remind_all(sender: str, spoken: bool = False, heard: str = "") -> None:
+def _plan_reminders(sender: str, party: str, days, spoken: bool, heard: str) -> None:
+    """WHEN a buyer's reminder goes (n days before the due date). Due dates never change. Owner confirms first."""
+    import difflib
+    days = _int(days)
+    if days is None or not 0 <= days <= 30:
+        _say(sender, "Due date se kitne din pehle batana hai? (0 se 30 din)", spoken, heard=heard)
+        return
+    owing = [b for b in ledger.buyers(store.entries()) if b["balance"] > 0 and b.get("next_due")]
+    names = [b["name"] for b in owing]
+    key = (party or "").strip().lower()
+    if key in ("all", "sab", "sab buyers", "everyone", "*"):
+        chosen = owing
+    else:
+        hit = [n for n in names if key and key in n.lower()] or difflib.get_close_matches(party or "", names, n=1, cutoff=0.5)
+        chosen = [b for b in owing if hit and b["name"] == hit[0]]
+    if not chosen:
+        _say(sender, f"{party or 'Is buyer'} ka koi baqi nahi mila jis ki due date ho.", spoken, heard=heard)
+        return
+    plans = store.reminder_plans()
+    rows = []
+    for b in chosen:
+        old = ledger.remind_on(b["next_due"], plans.get(b["name"], ledger.DEFAULT_REMIND_DAYS))
+        new = ledger.remind_on(b["next_due"], days)
+        when = "due wale din" if days == 0 else f"{days} din pehle"
+        rows.append(f"- {b['name']} (due {_nice_date(b['next_due'])}): pehle {_nice_date(old)} ko jaana tha, "
+                    f"ab {_nice_date(new)} ko jayega ({when})")
+    q = "Reminder ka waqt badal doon? Due date wahi rahegi.\n" + "\n".join(rows)
+    store.put_pending(sender, {"plan": {"buyers": [b["name"] for b in chosen], "days": days},
+                               "summary": {"reminder_timing_for": [b["name"] for b in chosen], "days_before": days},
+                               "readback": q})
+    _say(sender, q, spoken, [("entry:save", "Haan, set kar do"), ("entry:cancel", "Nahi")], heard,
+         speech=f"{len(chosen)} buyer ka reminder ab due date se {days} din pehle jayega. Set kar doon?")
+
+
+def morning() -> int:
+    """9 AM (EventBridge): for every business, if any buyer's reminder day has come, ASK the owner (rule 3)."""
+    asked = 0
+    for biz in sorted({i.get("biz") for i in store._query_pk(store.GPK, "TGUSER#") if i.get("role") == "owner"}):
+        _use_business(biz)
+        due = [r for r in ledger.due_reminders(store.entries(), store.sent_reminders(), plans=store.reminder_plans())
+               if not r["sent"]]
+        o = owner()
+        if due and o:
+            _remind_all(o, only=[r["buyer"] for r in due], intro="Subah bakhair! Aaj in buyers ka reminder ka din hai.")
+            asked += 1
+    return asked
+
+
+def _remind_all(sender: str, spoken: bool = False, heard: str = "", only: list[str] | None = None,
+                intro: str = "") -> None:
     """Every buyer who owes money (overdue, due soon, or not due yet), each with the right warm message.
     Nothing is sent until the owner says yes (button or a plain spoken/typed yes)."""
     es = store.entries()
     today = ledger.now_pkt().date().isoformat()
-    sent_today = {r["buyer"] for r in ledger.due_reminders(es, store.sent_reminders()) if r["sent"]}
-    owing = [b for b in ledger.buyers(es) if b["balance"] > 0]
+    sent_today = {r["buyer"] for r in ledger.due_reminders(es, store.sent_reminders(), plans=store.reminder_plans())
+                  if r["sent"]}
+    owing = [b for b in ledger.buyers(es) if b["balance"] > 0 and (only is None or b["name"] in only)]
     if not owing:
         _say(sender, "Kisi buyer ka koi baqi nahi hai, reminder ki zaroorat nahi.", spoken, heard=heard)
         return
@@ -949,7 +1014,7 @@ def _remind_all(sender: str, spoken: bool = False, heard: str = "") -> None:
         rows.append(f"- {b['name']}: {rs(b['balance'])}, {state}{note}")
         items.append({"buyer": b["name"], "amount": b["balance"], "due": due, "early": early,
                       "text": warm_reminder(b["name"], b["balance"], due, early)})
-    q = (f"In {len(items)} buyers ka baqi hai:\n" + "\n".join(rows) +
+    q = ((intro + "\n") if intro else "") + (f"In {len(items)} buyers ka baqi hai:\n" + "\n".join(rows) +
          "\n\nJin ki due date abhi nahi aayi, unhein 'pehle se yaad dihani' wala narm message jayega. Sab ko bhej doon?")
     store.put_pending(sender, {"remind_all": items, "summary": {"reminders_to": [i["buyer"] for i in items]},
                                "readback": q})
@@ -986,7 +1051,8 @@ def _remind_one(sender: str, party: str, spoken: bool, heard: str) -> None:
 def send_reminders(approved_by: str, keys: list[str] | None = None) -> int:
     """Called only from an owner action. Buyers in DEMO DATA have no real numbers, so the
     message goes to DEMO_BUYER_NUMBER, or to the owner as a preview if that is not set."""
-    pending = [r for r in ledger.due_reminders(store.entries(), store.sent_reminders()) if not r["sent"]]
+    pending = [r for r in ledger.due_reminders(store.entries(), store.sent_reminders(), plans=store.reminder_plans())
+               if not r["sent"]]
     if keys is not None:
         pending = [r for r in pending if r["key"] in set(keys)]
     sent, b, o = 0, buyer(), owner()

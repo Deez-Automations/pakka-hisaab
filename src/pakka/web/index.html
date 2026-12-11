@@ -333,7 +333,7 @@ function vKhata(){
 function vBuyers(){
   $("#main").innerHTML=`<h1>Buyers</h1><p class="sub">Who owes what, and when it is due. Tap a buyer for their history.</p>
   ${S.buyers.length?S.buyers.map(b=>`<details class="card"><summary class="row" style="cursor:pointer;list-style:none;min-height:44px">
-    <div><div class="who">${name(b.name)}</div><div class="meta">${b.balance>0&&b.next_due?"Next due "+d(b.next_due):"Nothing owed"}</div></div><span class="spacer"></span>
+    <div><div class="who">${name(b.name)}</div><div class="meta">${b.balance>0&&b.next_due?"Next due "+d(b.next_due)+(b.remind_on?" &middot; reminder "+d(b.remind_on):""):"Nothing owed"}</div></div><span class="spacer"></span>
     ${b.overdue?'<span class="pill p-bad">Overdue</span>':""}<div class="amt num"><div class="${b.balance>0?"u":"t"}" style="font-size:16px">${rs(b.balance)}</div></div></summary>
     <ul class="list" style="margin-top:12px">${b.entries.slice().reverse().map(x=>`<li class="item plain"><div class="meta">${t(x.at)}${x.due?" &middot; due "+d(x.due):""}</div><div class="amt num"><div class="t">${rs(x.total)}</div>${x.udhaar?`<div class="u">Credit ${rs(x.udhaar)}</div>`:""}</div></li>`).join("")}</ul></details>`).join("")
   :'<div class="card empty">No buyers yet</div>'}`;

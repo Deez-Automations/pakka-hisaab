@@ -132,8 +132,20 @@ def oversell(lines: list[dict], stock_rows: list[dict]) -> list[str]:
             if k != "Other" and n > have.get(k, 0)]
 
 
-def due_reminders(entries: list[dict], sent: set[str], today: date | None = None) -> list[dict]:
-    """Udhaar due within 2 days, today, or overdue, not yet reminded today."""
+DEFAULT_REMIND_DAYS = 2  # remind this many days before the due date unless the owner set another for a buyer
+
+
+def remind_on(due_iso: str | None, days_before: int) -> str | None:
+    """The day a buyer's reminder is due to go out. Due dates themselves never change here."""
+    if not due_iso:
+        return None
+    return (date.fromisoformat(due_iso) - timedelta(days=days_before)).isoformat()
+
+
+def due_reminders(entries: list[dict], sent: set[str], today: date | None = None,
+                  plans: dict[str, int] | None = None) -> list[dict]:
+    """Buyers whose reminder day has come (their own timing, default 2 days before due) or who are overdue,
+    not yet reminded today."""
     today = today or now_pkt().date()
     out = []
     for b in buyers(entries, today):
@@ -141,7 +153,7 @@ def due_reminders(entries: list[dict], sent: set[str], today: date | None = None
             continue
         due = date.fromisoformat(b["next_due"])
         days = (due - today).days
-        if days > 2:
+        if days > (plans or {}).get(b["name"], DEFAULT_REMIND_DAYS):
             continue
         key = f"{today.isoformat()}#{b['name']}"
         when = "overdue" if days < 0 else ("aaj" if days == 0 else f"{days} din")

@@ -214,6 +214,7 @@ def state(role: str = "owner") -> dict:
                 "now": ledger.now_pkt().isoformat(timespec="minutes"), "entries": out,
                 "summary": {"sales": 0, "udhaar": 0, "received": 0, "parchis": 0, "needs_check": 0},
                 "buyers": [], "stock": [], "reminders": [], "events": []}
+    plans = store.reminder_plans()
     st = ledger.stock(es, store.opening_stock())
     out_entries = []
     for e in sorted(es, key=lambda x: x["created_at"], reverse=True)[:60]:
@@ -229,9 +230,10 @@ def state(role: str = "owner") -> dict:
         "now": ledger.now_pkt().isoformat(timespec="minutes"),
         "summary": ledger.summary(es),
         "entries": out_entries,
-        "buyers": ledger.buyers(es),
+        "buyers": [{**b, "remind_on": ledger.remind_on(b.get("next_due"), plans.get(b["name"], ledger.DEFAULT_REMIND_DAYS))
+                    if b["balance"] > 0 else None} for b in ledger.buyers(es)],
         "stock": st,
-        "reminders": ledger.due_reminders(es, store.sent_reminders()),
+        "reminders": ledger.due_reminders(es, store.sent_reminders(), plans=store.reminder_plans()),
         "events": store.events(30),
     }
 
@@ -317,6 +319,8 @@ def handler(event, context):
         heard = voice.transcribe(wav, "wav")
         mp3 = voice.speak("Ji, " + heard[:200])
         return {"seconds": round(secs, 1), "wav_bytes": len(wav), "heard": heard, "reply_mp3_bytes": len(mp3)}
+    if "requestContext" not in event and event.get("pakka_job") == "morning":  # EventBridge, 9:00 PKT daily
+        return {"owners_asked": bot.morning()}
     if "requestContext" not in event and event.get("pakka_job") == "el_samples":  # IAM-only: send to demo owner
         from . import voice
         to = store.tg_first("owner", DEMO_BIZ)
