@@ -42,12 +42,20 @@ def _resp(status: int, body, ctype="application/json", extra=None):
     return {"statusCode": status, "headers": h, "body": body}
 
 
-def _authed(event) -> bool:
+def _auth(event) -> int:
+    """200 ok, 401 wrong PIN, 429 locked out after too many wrong PINs."""
     if not TOKEN_SHA256:
-        return False
+        return 401
+    ip = event.get("requestContext", {}).get("http", {}).get("sourceIp", "unknown")
+    if store.auth_locked(ip):
+        return 429
     h = {k.lower(): v for k, v in (event.get("headers") or {}).items()}
     tok = h.get("x-pakka-token") or (event.get("queryStringParameters") or {}).get("t") or ""
-    return hmac.compare_digest(hashlib.sha256(tok.encode()).hexdigest(), TOKEN_SHA256)
+    if hmac.compare_digest(hashlib.sha256(tok.encode()).hexdigest(), TOKEN_SHA256):
+        return 200
+    if tok:
+        store.record_auth_fail(ip)
+    return 401
 
 
 def _body(event) -> dict:
@@ -202,7 +210,10 @@ def handler(event, context):
                           "script-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'"})
         if not path.startswith("/api/"):
             return _resp(404, {"error": "not found"})
-        if not _authed(event):
+        auth = _auth(event)
+        if auth == 429:
+            return _resp(429, {"error": "Bohat ghalat PIN - 15 minute baad koshish karein / too many wrong PINs, try in 15 min"})
+        if auth != 200:
             return _resp(401, {"error": "PIN galat hai / wrong PIN"})
         if method == "GET" and path == "/api/state":
             return _resp(200, state())

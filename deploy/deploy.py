@@ -87,7 +87,7 @@ def role(table_arn: str) -> str:
     models = [f"arn:aws:bedrock:{r}::foundation-model/anthropic.{m}*" for m in MODELS
               for r in ("ap-southeast-2", "ap-southeast-4")]
     policy = {"Version": "2012-10-17", "Statement": [
-        {"Sid": "Ledger", "Effect": "Allow", "Action": ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query"],
+        {"Sid": "Ledger", "Effect": "Allow", "Action": ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:Query"],
          "Resource": table_arn},
         {"Sid": "Evidence", "Effect": "Allow", "Action": ["s3:PutObject", "s3:GetObject"],
          "Resource": f"arn:aws:s3:::{BUCKET}/photos/*"},
@@ -100,10 +100,11 @@ def role(table_arn: str) -> str:
 
 
 def pin_hash() -> str:
-    if not PIN_FILE.exists():
+    old = PIN_FILE.read_text(encoding="utf-8").strip() if PIN_FILE.exists() else ""
+    if not (len(old) == 6 and old.isdigit()):
+        # 6-digit numeric PIN; brute force is stopped by the app's lockout (5 wrong per IP per 15 min)
         PIN_FILE.parent.mkdir(parents=True, exist_ok=True)
-        alphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
-        PIN_FILE.write_text("".join(secrets.choice(alphabet) for _ in range(8)), encoding="utf-8")
+        PIN_FILE.write_text(f"{secrets.randbelow(10**6):06d}", encoding="utf-8")
         print(f"new owner PIN written to {PIN_FILE}")
     return hashlib.sha256(PIN_FILE.read_text(encoding="utf-8").strip().encode()).hexdigest()
 

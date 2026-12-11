@@ -34,6 +34,30 @@ def new_id() -> str:
     return uuid.uuid4().hex[:12]
 
 
+IP_FAIL_LIMIT = 5        # wrong PINs per IP per 15 minutes
+GLOBAL_FAIL_LIMIT = 100  # wrong PINs from everyone per hour (stops IP rotation)
+
+
+def _fail_keys(ip: str) -> list[tuple[str, int]]:
+    t = datetime.now(timezone.utc)
+    q = t.strftime("%Y%m%d%H") + f"{t.minute // 15}"
+    return [(f"AUTHFAIL#ip#{ip}#{q}", IP_FAIL_LIMIT), (f"AUTHFAIL#all#{t.strftime('%Y%m%d%H')}", GLOBAL_FAIL_LIMIT)]
+
+
+def auth_locked(ip: str) -> bool:
+    for sk, limit in _fail_keys(ip):
+        it = _table.get_item(Key={"pk": PK, "sk": sk}).get("Item")
+        if it and int(it.get("n", 0)) >= limit:
+            return True
+    return False
+
+
+def record_auth_fail(ip: str) -> None:
+    for sk, _ in _fail_keys(ip):
+        _table.update_item(Key={"pk": PK, "sk": sk}, UpdateExpression="ADD n :one",
+                           ExpressionAttributeValues={":one": 1})
+
+
 def claim_message(msg_id: str) -> bool:
     """Idempotency: True the first time a message id is seen, False after."""
     try:

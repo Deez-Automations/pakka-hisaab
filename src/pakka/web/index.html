@@ -157,9 +157,9 @@ h2{font-size:17px;margin:0 0 var(--s3)}
 
 <div id="pinScreen" class="pin" hidden>
   <h1>Owner PIN</h1>
-  <p class="sub">Apna PIN dalein / Enter your PIN</p>
-  <form id="pinForm"><label class="sr" for="pin">PIN</label>
-    <input id="pin" type="password" inputmode="numeric" autocomplete="current-password" required>
+  <p class="sub">Apna 6 number ka PIN dalein / Enter your 6-digit PIN</p>
+  <form id="pinForm"><label class="sr" for="pin">6-digit PIN</label>
+    <input id="pin" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="current-password" required>
     <button class="btn primary" style="width:100%;justify-content:center">Kholein / Open</button></form>
   <p id="pinErr" class="sub" role="alert"></p>
 </div>
@@ -230,6 +230,7 @@ let TOKEN=localStorage.getItem("pk_t")||"", S=null, TAB=location.hash.slice(1)||
 
 async function api(path,opts={}){
   const r=await fetch(path,{...opts,headers:{"content-type":"application/json","x-pakka-token":TOKEN,...(opts.headers||{})}});
+  if(r.status===429){localStorage.removeItem("pk_t");TOKEN="";showPin("Bohat ghalat PIN. 15 minute baad koshish karein / Too many tries, wait 15 min");throw new Error("locked")}
   if(r.status===401){localStorage.removeItem("pk_t");TOKEN="";showPin("PIN galat hai / Wrong PIN");throw new Error("auth")}
   const j=await r.json(); if(!r.ok)throw new Error(j.error||"error"); return j;
 }
