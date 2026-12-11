@@ -628,6 +628,8 @@ def _understand(sender: str, who: str, label: str, text: str, spoken: bool) -> N
         _change_pin(sender, who, res.get("pin", ""), res.get("pin_for", "owner"))
     elif action == "remind_buyer" and who == "owner":
         _remind_one(sender, res.get("party", ""), spoken, heard)
+    elif action == "reminders" and who == "owner":
+        _remind_all(sender, spoken, heard)
     else:
         if spoken and heard:
             _safe_send(T.send_text, sender, f"Aap ne kaha: {heard}")
@@ -764,6 +766,19 @@ def _save_pending(sender: str, label: str, spoken: bool, heard: str = "", who: s
         return
     store.clear_pending(sender)
     from . import app  # already loaded (app imports bot)
+    if p.get("remind_all"):
+        b = buyer()
+        to = b or owner() or sender
+        n = 0
+        today = ledger.now_pkt().date().isoformat()
+        for r in p["remind_all"][:50]:
+            text = r["text"] if b else f"[Preview: buyer ki chat abhi nahi judi. {r['buyer']} ko ye jata:]\n{r['text']}"
+            if _safe_send(T.send_text, to, text):
+                n += 1
+                store.mark_reminder(f"{today}#{r['buyer']}", "Owner")
+        store.add_event("reminders_approved", {"by": "Owner", "count": len(p["remind_all"]), "sent": n})
+        _say(sender, f"Bhej diye: {n} buyers ko reminder.", spoken, heard=heard)
+        return
     if p.get("remind"):
         r = p["remind"]
         b = buyer()
@@ -826,13 +841,7 @@ def _do(sender: str, who: str, action: str, pin_for: str = "owner") -> None:
                    f"Today so far:\nSales {rs(s['sales'])}\nCredit given {rs(s['udhaar'])}\n"
                    f"Cash received {rs(s['received'])}\nParchis {s['parchis']}\nTo check {s['needs_check']}\n{dash_url()}")
     elif action == "reminders":
-        pending = [r for r in ledger.due_reminders(store.entries(), store.sent_reminders()) if not r["sent"]]
-        if not pending:
-            _safe_send(T.send_text, sender, "No payment reminders are due right now.")
-        else:
-            lines = "\n".join(f"- {r['buyer']}: {rs(r['amount'])}, due {r['due']}" for r in pending)
-            _safe_send(T.send_buttons, sender, f"Payment reminders due:\n{lines}\nSend them now?",
-                       [("remind:approve", "Yes, send all")])
+        _remind_all(sender)
     elif action == "dashboard_link":
         _safe_send(T.send_text, sender, f"Your dashboard: {dash_url()}\nIf you've lost the PIN, just ask me for a new one.")
     elif action == "invite_links":
@@ -918,6 +927,34 @@ def warm_reminder(name: str, amount: int, due: str | None, early: bool) -> str:
 
 def reminder_text(r: dict) -> str:
     return warm_reminder(r["buyer"], r["amount"], r.get("due"), False)
+
+
+def _remind_all(sender: str, spoken: bool = False, heard: str = "") -> None:
+    """Every buyer who owes money (overdue, due soon, or not due yet), each with the right warm message.
+    Nothing is sent until the owner says yes (button or a plain spoken/typed yes)."""
+    es = store.entries()
+    today = ledger.now_pkt().date().isoformat()
+    sent_today = {r["buyer"] for r in ledger.due_reminders(es, store.sent_reminders()) if r["sent"]}
+    owing = [b for b in ledger.buyers(es) if b["balance"] > 0]
+    if not owing:
+        _say(sender, "Kisi buyer ka koi baqi nahi hai, reminder ki zaroorat nahi.", spoken, heard=heard)
+        return
+    items, rows = [], []
+    for b in owing:
+        due = b.get("next_due")
+        early = bool(due) and due > today
+        state = ("overdue" if due and due < today else "aaj due" if due == today else
+                 f"due {_nice_date(due)}, abhi nahi aayi" if early else "due date nahi")
+        note = " (aaj pehle bhi bheja)" if b["name"] in sent_today else ""
+        rows.append(f"- {b['name']}: {rs(b['balance'])}, {state}{note}")
+        items.append({"buyer": b["name"], "amount": b["balance"], "due": due, "early": early,
+                      "text": warm_reminder(b["name"], b["balance"], due, early)})
+    q = (f"In {len(items)} buyers ka baqi hai:\n" + "\n".join(rows) +
+         "\n\nJin ki due date abhi nahi aayi, unhein 'pehle se yaad dihani' wala narm message jayega. Sab ko bhej doon?")
+    store.put_pending(sender, {"remind_all": items, "summary": {"reminders_to": [i["buyer"] for i in items]},
+                               "readback": q})
+    _say(sender, q, spoken, [("entry:save", "Haan, sab ko bhej do"), ("entry:cancel", "Nahi")], heard,
+         speech=f"{len(items)} buyers ka baqi hai. Sab ko narm sa reminder bhej doon?")
 
 
 def _remind_one(sender: str, party: str, spoken: bool, heard: str) -> None:

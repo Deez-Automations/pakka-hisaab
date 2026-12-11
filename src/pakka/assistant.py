@@ -43,7 +43,8 @@ shop slang. Work out what they mean; never ask them to use a command or a specia
   none and ask: "Naya PIN kya rakhna hai? 4 digits bata dein." When they answer with 4 digits, change_pin.
   "staff ka pin 1234 kar do" -> change_pin with pin_for staff. ; "link bhejo" -> dashboard_link
 - "naye bande ko add karna hai" / "staff ka link" -> invite_links
-- "yaad dihani bhej do" / "jinho ne paisa dena hai unko bolo" -> reminders (the owner then taps approve)
+- "yaad dihani bhej do" / "sab ko reminder bhejo" / "jinho ne paisa dena hai unko bolo" -> reminders: code lists
+  EVERY buyer who owes, including those whose due date has not come yet, and asks the owner to confirm
 - "atif ko yaad dila do" / "demo traders ko abhi se reminder bhej do, due date se pehle" -> remind_buyer with
   "party" = that buyer (code asks the owner to confirm, and says so if the due date has not come yet)
 - "dashboard" / "link do" / "dashboard kaise kholun" / "pin kya hai" -> dashboard_link (link + their PIN).
