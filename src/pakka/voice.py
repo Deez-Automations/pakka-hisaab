@@ -121,13 +121,48 @@ def eleven(text: str, voice_id: str | None = None) -> bytes:
     return data
 
 
+URDU_PROMPT = """Rewrite this message in Urdu script (Nastaliq letters) exactly as a warm young Pakistani woman would
+say it in a voice note. Rules:
+- Keep EVERY number exactly as written, in digits (do not convert, add, drop or change any number). Keep "Rs" before
+  amounts as "Rs".
+- Keep product codes (PPCO, HDPE, LDPE, PP Raffia) in Latin letters.
+- Make it sound alive with punctuation only: commas for small pauses, "..." for a soft pause, "!" where it is warm,
+  "?" on questions. No brackets or tags.
+- Leave out links, IDs and PINs. No emojis.
+Output only the Urdu text."""
+
+
+def _digits_in(text: str) -> list[int]:
+    return sorted(int(x.replace(",", "")) for x in re.findall(r"\d[\d,]*", text))
+
+
+def to_urdu_script(text: str) -> str | None:
+    """Roman Urdu reply -> Urdu script for the voice. The model only transliterates; CODE then says every number
+    (numwords.int_to_urdu_script) and rejects the result if any number was added, dropped or changed."""
+    global _br
+    _br = _br or boto3.client("bedrock-runtime", region_name=REGION)
+    t = re.sub(r"https?://\S+", "", text)
+    t = re.sub(r"(\d{4})-(\d{2})-(\d{2})", lambda m: f"{int(m.group(3))} {_MONTHS[int(m.group(2)) - 1]}"
+               if 1 <= int(m.group(2)) <= 12 else m.group(0), t)
+    r = _br.converse(modelId="au.anthropic.claude-sonnet-4-6", system=[{"text": URDU_PROMPT}],
+                     messages=[{"role": "user", "content": [{"text": t[:1500]}]}],
+                     inferenceConfig={"maxTokens": 800, "temperature": 0.3})
+    ur = "".join(b.get("text", "") for b in r["output"]["message"]["content"]).strip()
+    if not ur or _digits_in(ur) != _digits_in(t):
+        return None
+
+    def num(m):
+        return numwords.int_to_urdu_script(int(m.group(2).replace(",", ""))) + (" روپے" if m.group(1) else "")
+    return re.sub(r"(Rs\.?\s*|PKR\s*)?(\d[\d,]*)", num, ur)[:EL_MAX_CHARS]
+
+
 def speak(text: str, voice_id: str | None = None, engine: str | None = None) -> bytes:
     global _polly
     if EL_KEY and EL_VOICE and not voice_id:
         from . import store
         try:
             if store.rate_ok("elevenlabs", EL_PER_DAY):
-                return eleven(speakable(text))
+                return eleven(to_urdu_script(text) or speakable(text))
         except Exception as ex:  # quota, network, bad voice: never go silent
             store.add_event("voice_reply_failed", {"by": "system", "error": f"elevenlabs: {str(ex)[:200]}"})
     _polly = _polly or boto3.client("polly", region_name=REGION)

@@ -100,3 +100,35 @@ def pk_digits(n: int) -> str:
             groups.insert(0, head)
         s = ",".join(groups + [tail])
     return ("-" if n < 0 else "") + s
+
+
+_URS = (
+    "صفر ایک دو تین چار پانچ چھ سات آٹھ نو "
+    "دس گیارہ بارہ تیرہ چودہ پندرہ سولہ سترہ اٹھارہ انیس "
+    "بیس اکیس بائیس تئیس چوبیس پچیس چھبیس ستائیس اٹھائیس انتیس "
+    "تیس اکتیس بتیس تینتیس چونتیس پینتیس چھتیس سینتیس اڑتیس انتالیس "
+    "چالیس اکتالیس بیالیس تینتالیس چوالیس پینتالیس چھیالیس سینتالیس اڑتالیس انچاس "
+    "پچاس اکاون باون ترپن چون پچپن چھپن ستاون اٹھاون انسٹھ "
+    "ساٹھ اکسٹھ باسٹھ ترسٹھ چونسٹھ پینسٹھ چھیاسٹھ سڑسٹھ اڑسٹھ انہتر "
+    "ستر اکہتر بہتر تہتر چوہتر پچھتر چھہتر ستتر اٹھتر اناسی "
+    "اسی اکیاسی بیاسی تراسی چوراسی پچاسی چھیاسی ستاسی اٹھاسی نواسی "
+    "نوے اکیانوے بانوے ترانوے چورانوے پچانوے چھیانوے ستانوے اٹھانوے ننانوے"
+).split()
+assert len(_URS) == 100
+
+
+def int_to_urdu_script(n: int) -> str:
+    """Whole numbers -> Urdu-script words (crore/lakh/hazaar/sau), for the ElevenLabs voice. Code, not the model,
+    decides how a number is said."""
+    if n < 0:
+        return "منفی " + int_to_urdu_script(-n)
+    if n < 100:
+        return _URS[n]
+    parts = []
+    for size, word in ((10_000_000, "کروڑ"), (100_000, "لاکھ"), (1_000, "ہزار"), (100, "سو")):
+        if n >= size:
+            q, n = divmod(n, size)
+            parts.append(f"{int_to_urdu_script(q)} {word}")
+    if n:
+        parts.append(_URS[n])
+    return " ".join(parts)
