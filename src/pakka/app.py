@@ -27,6 +27,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import urllib.parse
 from datetime import timedelta
 from pathlib import Path
@@ -36,6 +37,7 @@ from .checks import FAILED, UNVERIFIABLE, VERIFIED, check_parchi
 from .reader import read_with_ladder
 
 TOKEN_SHA256 = os.environ.get("PAKKA_TOKEN_SHA256", "")
+DEMO_BIZ = os.environ.get("PAKKA_BIZ", "demo")
 MAX_BODY = 5_000_000
 HTML = (Path(__file__).parent / "web" / "index.html").read_text(encoding="utf-8")
 
@@ -50,15 +52,25 @@ def _resp(status: int, body, ctype="application/json", extra=None):
 
 
 def _auth(event) -> int:
-    """200 ok, 401 wrong PIN, 429 locked out after too many wrong PINs."""
-    if not TOKEN_SHA256:
-        return 401
+    """200 ok (and switches to that business), 401 wrong PIN, 429 locked out after too many wrong PINs.
+
+    Each business has its own PIN. The demo business's PIN hash is in the Lambda env; every other
+    business's PIN is stored salted + PBKDF2 in the GLOBAL registry (created by the bot at /start)."""
     ip = event.get("requestContext", {}).get("http", {}).get("sourceIp", "unknown")
     if store.auth_locked(ip):
         return 429
     h = {k.lower(): v for k, v in (event.get("headers") or {}).items()}
     tok = h.get("x-pakka-token") or ""  # header only: a PIN in a URL leaks into history and logs
-    if hmac.compare_digest(hashlib.sha256(tok.encode()).hexdigest(), TOKEN_SHA256):
+    biz = (h.get("x-pakka-biz") or DEMO_BIZ).strip()
+    if not re.fullmatch(r"[a-z0-9]{1,20}", biz):
+        return 401
+    if biz == DEMO_BIZ:
+        ok = bool(TOKEN_SHA256) and hmac.compare_digest(hashlib.sha256(tok.encode()).hexdigest(), TOKEN_SHA256)
+    else:
+        b = store.business(biz)
+        ok = bool(b) and hmac.compare_digest(store.pin_hash(tok, b["salt"]), b["pin"])
+    if ok:
+        bot._use_business(biz)
         return 200
     if tok:
         store.record_auth_fail(ip)
@@ -166,7 +178,8 @@ def state() -> dict:
         x["photo_url"] = store.photo_url(e["photo"]) if e.get("photo") else None
         out_entries.append(x)
     return {
-        "demo": True,
+        "demo": store.BIZ == DEMO_BIZ,
+        "shop": bot._CTX["shop"] if store.BIZ != DEMO_BIZ else "Demo Plastics, Ravi Road",
         "channel": bot.CHANNEL,
         "now": ledger.now_pkt().isoformat(timespec="minutes"),
         "summary": ledger.summary(es),
@@ -243,6 +256,8 @@ def _async(job: dict) -> None:
 
 
 def handler(event, context):
+    store.set_biz(DEMO_BIZ)  # warm containers: never carry one business into the next request
+    bot._CTX["shop"] = bot.SHOP
     # async job (only reachable by this function invoking itself; URL events always carry requestContext.http)
     if "requestContext" not in event and event.get("pakka_job") == "wa_inbound":
         bot.handle_webhook(event["payload"], event.get("url", ""), process_photo, resolve)

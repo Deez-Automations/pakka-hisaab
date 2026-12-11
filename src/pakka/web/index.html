@@ -135,8 +135,8 @@ button.stat{cursor:pointer}
 </head>
 <body>
 <header class="top">
-  <div class="brand">Pakka Hisaab<small>Demo Plastics, Ravi Road</small></div>
-  <span class="demo" title="All data on this page is made up">DEMO DATA</span>
+  <div class="brand">Pakka Hisaab<small id="shopName">Demo Plastics, Ravi Road</small></div>
+  <span class="demo" id="demoTag" title="All data on this page is made up">DEMO DATA</span>
 </header>
 
 <div id="pinScreen" class="pin" hidden>
@@ -186,19 +186,20 @@ function pill(e){
   return `<span class="pill p-warn">${ICON.eye}Quick look</span>`;
 }
 const kindTag=e=>e.kind==="purchase"?'<span class="tag">PURCHASE</span>':e.kind==="expense"?'<span class="tag">EXPENSE</span>':"";
-let TOKEN=localStorage.getItem("pk_t")||"", S=null, TAB=location.hash.slice(1)||"today", FILTER="all", POLL=null;
+const BIZ=(new URLSearchParams(location.search).get("b")||"").replace(/[^a-z0-9]/g,"").slice(0,20)||"demo", TKEY="pk_t_"+BIZ;
+let TOKEN=localStorage.getItem(TKEY)||"", S=null, TAB=location.hash.slice(1)||"today", FILTER="all", POLL=null;
 
 async function api(path,opts={}){
-  const r=await fetch(path,{...opts,headers:{"content-type":"application/json","x-pakka-token":TOKEN,...(opts.headers||{})}});
-  if(r.status===429){localStorage.removeItem("pk_t");TOKEN="";showPin("Too many wrong PINs. Try again in 15 minutes.");throw new Error("locked")}
-  if(r.status===401){localStorage.removeItem("pk_t");TOKEN="";showPin("Wrong PIN");throw new Error("auth")}
+  const r=await fetch(path,{...opts,headers:{"content-type":"application/json","x-pakka-token":TOKEN,"x-pakka-biz":BIZ,...(opts.headers||{})}});
+  if(r.status===429){localStorage.removeItem(TKEY);TOKEN="";showPin("Too many wrong PINs. Try again in 15 minutes.");throw new Error("locked")}
+  if(r.status===401){localStorage.removeItem(TKEY);TOKEN="";showPin("Wrong PIN");throw new Error("auth")}
   const j=await r.json(); if(!r.ok)throw new Error(j.error||"error"); return j;
 }
 function toast(msg){const el=$("#toast");el.textContent=msg;el.classList.add("on");clearTimeout(toast.h);toast.h=setTimeout(()=>el.classList.remove("on"),3200)}
 function showPin(err=""){clearInterval(POLL);$("#app").hidden=true;$("#pinScreen").hidden=false;$("#pinErr").textContent=err;$("#pin").value="";$("#pin").focus()}
-$("#pinForm").addEventListener("submit",e=>{e.preventDefault();TOKEN=$("#pin").value.trim();localStorage.setItem("pk_t",TOKEN);boot()});
+$("#pinForm").addEventListener("submit",e=>{e.preventDefault();TOKEN=$("#pin").value.trim();localStorage.setItem(TKEY,TOKEN);boot()});
 
-async function load(){S=await api("/api/state");render()}
+async function load(){S=await api("/api/state");$("#shopName").textContent=S.shop||"";$("#demoTag").style.display=S.demo?"":"none";render()}
 /* live: new WhatsApp parchis appear on their own; never wipe a fix the owner is typing */
 async function poll(){
   if(document.hidden||$(".field input.changed")||document.activeElement?.tagName==="INPUT")return;
@@ -212,7 +213,7 @@ async function boot(){
   catch(e){if(e.message!=="auth"&&e.message!=="locked")$("#main").innerHTML=`<div class="card empty">Could not connect. Please try again.<br><small>${esc(e.message)}</small></div>`}
 }
 async function csv(){
-  try{const r=await fetch("/api/khata.csv",{headers:{"x-pakka-token":TOKEN}});if(!r.ok)throw new Error(r.status);
+  try{const r=await fetch("/api/khata.csv",{headers:{"x-pakka-token":TOKEN,"x-pakka-biz":BIZ}});if(!r.ok)throw new Error(r.status);
     const u=URL.createObjectURL(await r.blob()),a=document.createElement("a");a.href=u;a.download="pakka-khata-DEMO.csv";document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),2000)}
   catch(e){toast("Download failed. Please try again.")}
 }

@@ -198,3 +198,17 @@ class Telegram(unittest.TestCase):
         self.assertEqual((m["interactive"]["button_reply"]["id"], cq), ("remind:approve", "c1"))
         m, _, _ = tg.to_message({"update_id": 9, "message": {"chat": {"type": "group"}, "from": {"id": 1}, "text": "hi"}})
         self.assertIsNone(m)
+
+
+class Tenancy(unittest.TestCase):
+    def test_pin_hash_is_salted(self):
+        from pakka import store
+        self.assertEqual(store.pin_hash("123456", "a"), store.pin_hash("123456", "a"))
+        self.assertNotEqual(store.pin_hash("123456", "a"), store.pin_hash("123456", "b"))
+
+    def test_set_biz_switches_partition(self):
+        from pakka import store
+        store.set_biz("b123")
+        self.assertEqual((store.BIZ, store.PK), ("b123", "BIZ#b123"))
+        store.set_biz("demo")
+        self.assertEqual(store.PK, "BIZ#demo")
