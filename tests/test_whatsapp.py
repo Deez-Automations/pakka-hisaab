@@ -79,3 +79,31 @@ class Bot(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Twilio(unittest.TestCase):
+    def test_signature(self):
+        import base64
+        from pakka import twilio_wa as tw
+        url, params = "https://example.test/twilio", {"Body": "hi", "From": "whatsapp:+920000000002"}
+        s = url + "".join(k + params[k] for k in sorted(params))
+        good = base64.b64encode(hmac.new(b"tok", s.encode(), hashlib.sha1).digest()).decode()
+        self.assertTrue(tw.valid_signature(url, params, good, "tok"))
+        self.assertFalse(tw.valid_signature(url, {**params, "Body": "hacked"}, good, "tok"))
+        self.assertFalse(tw.valid_signature(url, params, None, "tok"))
+
+    def test_unsigned_twilio_post_rejected(self):
+        ev = {"requestContext": {"http": {"method": "POST"}, "domainName": "example.test"}, "rawPath": "/twilio",
+              "headers": {}, "body": "Body=hi&From=whatsapp%3A%2B920000000002"}
+        self.assertEqual(app.handler(ev, None)["statusCode"], 401)
+
+    def test_to_message(self):
+        from pakka import twilio_wa as tw
+        m = tw.to_message({"From": "whatsapp:+920000000002", "MessageSid": "SM1", "NumMedia": "1",
+                           "MediaUrl0": "https://api.twilio.com/x", "MediaContentType0": "image/jpeg", "Body": "purchase"})
+        self.assertEqual((m["from"], m["type"], m["image"]["caption"]), ("920000000002", "image", "purchase"))
+
+    def test_media_only_from_twilio_api(self):
+        from pakka import twilio_wa as tw
+        with self.assertRaises(wa.WhatsAppError):
+            tw.download_media("https://evil.example/steal")

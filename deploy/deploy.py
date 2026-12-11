@@ -122,8 +122,10 @@ def package() -> bytes:
 
 META_FILE = Path.home() / ".pakka" / "meta.env"
 VERIFY_FILE = Path.home() / ".pakka" / "wa-verify-token.txt"
+TWILIO_FILE = Path.home() / ".pakka" / "twilio.env"
 META_KEYS = ("META_APP_SECRET", "WHATSAPP_PHONE_NUMBER_ID", "WHATSAPP_TOKEN", "OWNER_NUMBER",
-             "STAFF_NUMBERS", "DEMO_BUYER_NUMBER", "WA_GRAPH_VERSION")
+             "STAFF_NUMBERS", "DEMO_BUYER_NUMBER", "WA_GRAPH_VERSION",
+             "TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_WHATSAPP_FROM")
 
 
 def meta_env() -> dict:
@@ -131,8 +133,10 @@ def meta_env() -> dict:
     if not VERIFY_FILE.exists():
         VERIFY_FILE.write_text(secrets.token_urlsafe(24), encoding="utf-8")
     out = {"WA_VERIFY_TOKEN": VERIFY_FILE.read_text(encoding="utf-8").strip()}
-    if META_FILE.exists():
-        for line in META_FILE.read_text(encoding="utf-8").splitlines():
+    for f in (META_FILE, TWILIO_FILE):
+        if not f.exists():
+            continue
+        for line in f.read_text(encoding="utf-8").splitlines():
             k, _, v = line.partition("=")
             if k.strip() in META_KEYS and v.strip():
                 out[k.strip()] = v.strip()

@@ -7,7 +7,8 @@ Routes
   POST /api/reminders/approve owner approves the morning reminder batch (rule 3)
   GET  /api/khata.csv         end-of-day khata for accounting software (PIN in header only)
   GET  /webhook               Meta's verify handshake (verify token)
-  POST /webhook               WhatsApp messages (signature-checked, then processed async)
+  POST /webhook               WhatsApp messages via Meta (signature-checked, then processed async)
+  POST /twilio                WhatsApp messages via Twilio sandbox (signature-checked, async)
 
 Parchi photos arrive ONLY through WhatsApp (webhook). The dashboard is where the owner looks,
 fixes flagged parchis and approves reminders. DEMO DATA is loaded with deploy/seed_demo.py.
@@ -24,10 +25,11 @@ import hashlib
 import hmac
 import json
 import os
+import urllib.parse
 from datetime import timedelta
 from pathlib import Path
 
-from . import bot, ledger, store, whatsapp as wa
+from . import bot, ledger, store, twilio_wa as tw, whatsapp as wa
 from .checks import FAILED, UNVERIFIABLE, VERIFIED, check_parchi
 from .reader import read_with_ladder
 
@@ -230,10 +232,20 @@ def _dashboard_url(event) -> str:
     return "https://" + event.get("requestContext", {}).get("domainName", "") + "/"
 
 
+def _async(job: dict) -> None:
+    """Acknowledge the webhook at once; the AI read happens in a separate invocation of this function."""
+    import boto3
+    boto3.client("lambda").invoke(FunctionName=os.environ["AWS_LAMBDA_FUNCTION_NAME"], InvocationType="Event",
+                                  Payload=json.dumps(job).encode())
+
+
 def handler(event, context):
     # async job (only reachable by this function invoking itself; URL events always carry requestContext.http)
-    if event.get("pakka_job") == "wa_inbound" and "requestContext" not in event:
+    if "requestContext" not in event and event.get("pakka_job") == "wa_inbound":
         bot.handle_webhook(event["payload"], event.get("url", ""), process_photo, resolve)
+        return {"ok": True}
+    if "requestContext" not in event and event.get("pakka_job") == "tw_inbound":
+        bot.handle_message(event["message"], event.get("names") or {}, event.get("url", ""), process_photo, resolve)
         return {"ok": True}
     method = event.get("requestContext", {}).get("http", {}).get("method", "GET")
     path = event.get("rawPath", "/")
@@ -241,6 +253,15 @@ def handler(event, context):
         if path == "/webhook" and method == "GET":
             ch = wa.verify_challenge(event.get("queryStringParameters") or {})
             return _resp(200, ch, "text/plain") if ch is not None else _resp(403, {"error": "forbidden"})
+        if path == "/twilio" and method == "POST":
+            params = dict(urllib.parse.parse_qsl(_raw(event).decode("utf-8"), keep_blank_values=True))
+            sig = {k.lower(): v for k, v in (event.get("headers") or {}).items()}.get("x-twilio-signature")
+            if not tw.valid_signature(_dashboard_url(event) + "twilio", params, sig):
+                return _resp(401, {"error": "bad signature"})
+            msg = tw.to_message(params)
+            _async({"pakka_job": "tw_inbound", "message": msg, "url": _dashboard_url(event),
+                    "names": {msg["from"]: params.get("ProfileName", "")[:40]}})
+            return _resp(200, '<?xml version="1.0" encoding="UTF-8"?><Response></Response>', "text/xml")
         if path == "/webhook" and method == "POST":
             raw = _raw(event)
             sig = {k.lower(): v for k, v in (event.get("headers") or {}).items()}.get("x-hub-signature-256")
@@ -248,11 +269,7 @@ def handler(event, context):
                 return _resp(401, {"error": "bad signature"})
             payload = json.loads(raw or b"{}")
             if any(ch.get("value", {}).get("messages") for en in payload.get("entry") or [] for ch in en.get("changes") or []):
-                import boto3  # acknowledge Meta at once; the AI read happens in a separate invocation
-                boto3.client("lambda").invoke(
-                    FunctionName=os.environ["AWS_LAMBDA_FUNCTION_NAME"], InvocationType="Event",
-                    Payload=json.dumps({"pakka_job": "wa_inbound", "payload": payload,
-                                        "url": _dashboard_url(event)}).encode())
+                _async({"pakka_job": "wa_inbound", "payload": payload, "url": _dashboard_url(event)})
             return _resp(200, {"ok": True})
         if method == "GET" and path in ("/", "/index.html"):
             return _resp(200, HTML, "text/html; charset=utf-8",
@@ -277,7 +294,7 @@ def handler(event, context):
         if method == "POST" and path == "/api/reminders/approve":
             keys = [str(k) for k in (_body(event).get("keys") or [])][:50]
             sent = bot.send_reminders(approved_by="Owner (dashboard)", keys=keys)
-            return _resp(200, {"approved": len(keys), "sent": sent if wa.configured() else None})
+            return _resp(200, {"approved": len(keys), "sent": sent if bot.T.configured() else None})
         return _resp(404, {"error": "not found"})
     except (KeyError, ValueError) as ex:
         return _resp(400, {"error": str(ex)[:200]})

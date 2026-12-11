@@ -16,7 +16,10 @@ from __future__ import annotations
 
 import os
 
-from . import ledger, store, whatsapp as wa
+from . import ledger, store, twilio_wa, whatsapp as wa
+
+# Transport: Twilio sandbox if configured (no Facebook needed), else Meta Cloud API.
+T = twilio_wa if twilio_wa.configured() else wa
 
 OWNER = wa.digits(os.environ.get("OWNER_NUMBER"))
 STAFF = {wa.digits(x) for x in os.environ.get("STAFF_NUMBERS", "").split(",") if wa.digits(x)}
@@ -101,10 +104,10 @@ def handle_webhook(payload: dict, dashboard_url: str, process_photo, resolve) ->
             v = ch.get("value") or {}
             names = {wa.digits(c.get("wa_id")): (c.get("profile") or {}).get("name", "") for c in v.get("contacts") or []}
             for m in v.get("messages") or []:
-                _handle_message(m, names, dashboard_url, process_photo, resolve)
+                handle_message(m, names, dashboard_url, process_photo, resolve)
 
 
-def _handle_message(m: dict, names: dict, url: str, process_photo, resolve) -> None:
+def handle_message(m: dict, names: dict, url: str, process_photo, resolve) -> None:
     sender = wa.digits(m.get("from"))
     who = role(sender)
     if who is None:
@@ -117,62 +120,74 @@ def _handle_message(m: dict, names: dict, url: str, process_photo, resolve) -> N
     if mtype in ("image", "document"):
         media = m.get(mtype) or {}
         try:
-            data, fmt = wa.download_media(media.get("id", ""))
+            data, fmt = T.download_media(media.get("id", ""))
         except wa.WhatsAppError:
-            _safe_send(wa.send_text, sender, "I can only read photos of parchis (JPG or PNG). " + RETAKE_TIPS)
+            _safe_send(T.send_text, sender, "I can only read photos of parchis (JPG or PNG). " + RETAKE_TIPS)
             return
         e = process_photo(data, fmt, kind_from_caption(media.get("caption")), label, None, sender)
         if _unreadable(e):
             resolve(e["id"], "retake", {}, "Ayesha (bot)")
-            _safe_send(wa.send_text, sender, "I could not read this parchi clearly. " + RETAKE_TIPS)
+            _safe_send(T.send_text, sender, "I could not read this parchi clearly. " + RETAKE_TIPS)
             return
-        _safe_send(wa.send_text, sender, receipt(e))
+        _safe_send(T.send_text, sender, receipt(e))
         if e["status"] == "needs_check" and OWNER and who != "owner":
             f = e.get("fields") or {}
-            _safe_send(wa.send_buttons, OWNER,
+            _safe_send(T.send_buttons, OWNER,
                        f"Check needed: {e.get('party_key') or 'a parchi'} from {label}, total {rs(f.get('total'))}.\n"
                        f"{_problem_lines(e)}\nFix it on the dashboard: {url}#check",
                        [(f"retake:{e['id']}", "Ask new photo")])
         return
 
+    bid = ""
     if mtype == "interactive" and who == "owner":
         bid = ((m.get("interactive") or {}).get("button_reply") or {}).get("id", "")
+    elif mtype == "text" and who == "owner":  # typed replies stand in for buttons (Twilio sandbox)
+        typed = ((m.get("text") or {}).get("body") or "").strip().lower().strip(".!'\"")
+        if typed in ("yes", "yes, send all", "yes send all", "send", "send all", "haan"):
+            bid = "remind:approve"
+        elif typed in ("ask new photo", "new photo", "retake"):
+            flagged = sorted((e for e in store.entries() if e.get("status") == "needs_check"),
+                             key=lambda e: e["created_at"], reverse=True)
+            bid = f"retake:{flagged[0]['id']}" if flagged else "retake:none"
+    if bid:
         if bid.startswith("retake:"):
-            e = store.get_entry(bid.split(":", 1)[1])
-            if e:
+            e = store.get_entry(bid.split(":", 1)[1]) if bid != "retake:none" else None
+            if not e:
+                _safe_send(T.send_text, OWNER, "There is no flagged parchi right now.")
+            else:
                 resolve(e["id"], "retake", {}, "Owner")
                 if e.get("sender_wa"):
-                    _safe_send(wa.send_text, e["sender_wa"],
+                    _safe_send(T.send_text, e["sender_wa"],
                                f"Owner asked for a new photo of the {e.get('party_key') or ''} parchi. " + RETAKE_TIPS)
-                _safe_send(wa.send_text, OWNER, "Done. I asked staff for a new photo.")
+                _safe_send(T.send_text, OWNER, "Done. I asked staff for a new photo.")
         elif bid == "remind:approve":
             n = send_reminders(approved_by="Owner")
-            _safe_send(wa.send_text, OWNER, f"Done. {n} reminder(s) sent.")
+            _safe_send(T.send_text, OWNER, f"Done. {n} reminder(s) sent.")
         return
 
     if mtype == "text":
         text = ((m.get("text") or {}).get("body") or "").strip().lower()
         if who == "owner" and text in ("today", "aaj", "summary"):
             s = ledger.summary(store.entries())
-            _safe_send(wa.send_text, sender,
+            _safe_send(T.send_text, sender,
                        f"Today so far:\nSales {rs(s['sales'])}\nCredit given {rs(s['udhaar'])}\n"
                        f"Cash received {rs(s['received'])}\nParchis {s['parchis']}\nTo check {s['needs_check']}\n{url}")
         elif who == "owner" and text in ("reminders", "reminder", "yaad"):
             pending = [r for r in ledger.due_reminders(store.entries(), store.sent_reminders()) if not r["sent"]]
             if not pending:
-                _safe_send(wa.send_text, sender, "No payment reminders due today.")
+                _safe_send(T.send_text, sender, "No payment reminders due today.")
             else:
                 lines = "\n".join(f"- {r['buyer']}: {rs(r['amount'])}, due {r['due']}" for r in pending)
-                _safe_send(wa.send_buttons, sender, f"Payment reminders due:\n{lines}\nSend them now?",
+                _safe_send(T.send_buttons, sender, f"Payment reminders due:\n{lines}\nSend them now?",
                            [("remind:approve", "Yes, send all")])
         else:
-            _safe_send(wa.send_text, sender, (HELP_OWNER if who == "owner" else HELP_STAFF).format(shop=SHOP, url=url))
+            _safe_send(T.send_text, sender, (HELP_OWNER if who == "owner" else HELP_STAFF).format(shop=SHOP, url=url))
         return
 
     if mtype == "audio":
-        _safe_send(wa.send_text, sender, "Voice notes are not supported yet. Please send a photo of the parchi.")
+        _safe_send(T.send_text, sender, "Voice notes are not supported yet. Please send a photo of the parchi.")
         return
-    _safe_send(wa.send_text, sender, "Please send a photo of the parchi.")
+    _safe_send(T.send_text, sender, "Please send a photo of the parchi.")
 
 
 # ---------- outbound reminders (only after owner approval) ----------
@@ -192,7 +207,7 @@ def send_reminders(approved_by: str, keys: list[str] | None = None) -> int:
     for r in pending[:50]:
         to = DEMO_BUYER or OWNER
         text = reminder_text(r) if DEMO_BUYER else f"[Preview, would go to {r['buyer']}]\n{reminder_text(r)}"
-        if wa.configured() and to and _safe_send(wa.send_text, to, text):
+        if T.configured() and to and _safe_send(T.send_text, to, text):
             sent += 1
         store.mark_reminder(r["key"], approved_by)
     store.add_event("reminders_approved", {"by": approved_by, "count": len(pending), "sent": sent})
