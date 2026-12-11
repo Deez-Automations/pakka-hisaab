@@ -13,6 +13,7 @@ The audio itself is not stored; the transcript lives in that phone's chat memory
 from __future__ import annotations
 
 import io
+import os
 import re
 import wave
 
@@ -94,9 +95,16 @@ def speakable(text: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"(\.\s*){2,}", ". ", t)).strip()[:2500]
 
 
-def speak(text: str) -> bytes:
+VOICE_ID = os.environ.get("PAKKA_VOICE", "Kajal")
+VOICE_ENGINE = os.environ.get("PAKKA_VOICE_ENGINE", "generative")  # generative = most human Polly engine
+
+
+def speak(text: str, voice_id: str | None = None, engine: str | None = None) -> bytes:
     global _polly
     _polly = _polly or boto3.client("polly", region_name=REGION)
-    r = _polly.synthesize_speech(Engine="neural", VoiceId="Kajal", LanguageCode="hi-IN", OutputFormat="mp3",
-                                 Text=speakable(text))
+    kw = dict(VoiceId=voice_id or VOICE_ID, LanguageCode="hi-IN", OutputFormat="mp3", Text=speakable(text))
+    try:
+        r = _polly.synthesize_speech(Engine=engine or VOICE_ENGINE, **kw)
+    except Exception:  # any engine/voice problem: fall back to the proven neural voice
+        r = _polly.synthesize_speech(Engine="neural", **{**kw, "VoiceId": "Kajal"})
     return r["AudioStream"].read()

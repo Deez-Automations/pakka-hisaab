@@ -295,6 +295,13 @@ def handler(event, context):
         heard = voice.transcribe(wav, "wav")
         mp3 = voice.speak("Ji, " + heard[:200])
         return {"seconds": round(secs, 1), "wav_bytes": len(wav), "heard": heard, "reply_mp3_bytes": len(mp3)}
+    if "requestContext" not in event and event.get("pakka_job") == "voice_samples":  # IAM-only: send to demo owner
+        from . import voice
+        to = store.tg_first("owner", DEMO_BIZ)
+        line = event.get("text", "")
+        for vid, eng in event.get("voices", []):
+            tg.send_voice(to, voice.speak(line, vid, eng), f"Voice sample: {vid} ({eng})")
+        return {"sent": len(event.get("voices", []))}
     if "requestContext" not in event and event.get("pakka_job") == "tg_setup":  # IAM-only direct invoke
         try:
             return tg.setup(event["url"])
