@@ -369,9 +369,14 @@ def _unreadable(e: dict) -> bool:
     return any(p.get("check") == "readable" for p in probs)
 
 
+_SENT: list[str] = []  # what the current chat received during this message (for Ayesha's memory)
+
+
 def _safe_send(fn, *args):
     try:
         fn(*args)
+        if len(args) > 1 and args[0] == _CTX.get("chat") and isinstance(args[1], str):
+            _SENT.append(args[1])
         return True
     except wa.WhatsAppError as ex:
         store.add_event("whatsapp_send_failed", {"by": "system", "error": str(ex)[:300]})
@@ -393,6 +398,8 @@ def handle_message(m: dict, names: dict, url: str, process_photo, resolve) -> No
     sender = wa.digits(m.get("from"))
     _CTX["url"] = url
     _CTX["msg_id"] = int(m.get("tg_msg_id") or 0)
+    _CTX["chat"] = sender
+    _SENT.clear()
     if TG and m.get("type") == "text":
         body = ((m.get("text") or {}).get("body") or "").strip()
         if body.startswith("/start"):
@@ -455,6 +462,7 @@ def handle_message(m: dict, names: dict, url: str, process_photo, resolve) -> No
             _safe_send(T.send_text, sender, "I could not read this parchi clearly. " + RETAKE_TIPS)
             return
         _safe_send(T.send_text, sender, receipt(e))
+        _remember(sender, who, "[sent a parchi photo]")
         if who != "owner" and e["status"] != "needs_check":
             _alert_owner(sender, f"{label.split(' (')[0]} ne parchi bheji (maths "
                          f"{'sahi' if e['verdict'] == 'VERIFIED' else 'check nahi ho saka'}):\n"
@@ -483,6 +491,7 @@ def handle_message(m: dict, names: dict, url: str, process_photo, resolve) -> No
                              key=lambda e: e["created_at"], reverse=True)
             bid = f"retake:{flagged[0]['id']}" if flagged else "retake:none"
     if bid:
+        _CTX["tap"] = bid
         if bid == "voice:explain":
             _explain_by_voice(sender)
         elif bid == "entry:save":
@@ -507,6 +516,7 @@ def handle_message(m: dict, names: dict, url: str, process_photo, resolve) -> No
         elif bid == "remind:approve":
             n = send_reminders(approved_by="Owner")
             _safe_send(T.send_text, owner(), f"Done. {n} reminder(s) sent.")
+        _remember(sender, who, f"[tapped button: {bid.split(':')[0]}]")
         return
 
     if mtype == "text":
@@ -559,6 +569,8 @@ def _say(to: str, text: str, spoken: bool, buttons: list[tuple[str, str]] | None
             tg.send_action(to, "record_voice")
             cap = (f"Aap ne kaha: {heard}\n\n" if heard else "") + text
             T.send_voice(to, voice.speak(speech or text), cap, buttons)
+            if to == _CTX.get("chat"):
+                _SENT.append(f"(voice note) {text}")
             return
         except Exception as ex:
             store.add_event("voice_reply_failed", {"by": "system", "error": str(ex)[:300]})
@@ -568,9 +580,30 @@ def _say(to: str, text: str, spoken: bool, buttons: list[tuple[str, str]] | None
         _safe_send(T.send_text, to, text)
 
 
+def _remember(sender: str, who: str, user_said: str | None = None) -> None:
+    """Keep Ayesha's memory true: the last assistant turn becomes exactly what this chat received."""
+    if not _SENT:
+        return
+    key = f"{sender}:{who}"
+    hist = store.chat_history(key)
+    sent = " || ".join(_SENT)[:900]
+    if user_said is not None:  # a tap or a photo (no model turn was saved)
+        hist += [{"role": "user", "text": user_said}, {"role": "assistant", "text": sent}]
+    elif hist and hist[-1]["role"] == "assistant":
+        hist[-1]["text"] = sent
+    store.save_chat(key, hist)
+
+
 def _understand(sender: str, who: str, label: str, text: str, spoken: bool) -> None:
     if not text:
         return
+    try:
+        _understand_inner(sender, who, label, text, spoken)
+    finally:
+        _remember(sender, who)
+
+
+def _understand_inner(sender: str, who: str, label: str, text: str, spoken: bool) -> None:
     if not store.rate_ok(f"chat#{sender}", LIMIT_CHAT):
         _safe_send(T.send_text, sender, "Aaj ki chat limit poori ho gayi. Parchi ki photo ab bhi kaam karegi.")
         return
