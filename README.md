@@ -4,7 +4,7 @@
 
 **Team Invariant** · AWSome Build Hackathon 1.0 (GIKI, 11–12 Dec 2026) · Theme: *Karobar, Redefined* · Tracks: Orders & Operations, Customers
 
-Pakka Hisaab is **Ayesha**, an AI khata (ledger) assistant that lives in the chat a wholesale shop already uses. Staff send a photo of the handwritten parchi, or simply say what they sold. Ayesha reads it, **code checks every sum**, clean entries go into the khata, and the owner only hears about the ones that do not add up.
+Pakka Hisaab is **Numa**, an AI khata (ledger) assistant that lives in the chat a wholesale shop already uses. Staff send a photo of the handwritten parchi, or simply say what they sold. Numa reads it, **code checks every sum**, clean entries go into the khata, and the owner only hears about the ones that do not add up.
 
 **Demo video (90 s):** [docs/pakka-hisaab-demo.mp4](docs/pakka-hisaab-demo.mp4)
 
@@ -24,14 +24,14 @@ We built this from an interview with **Hassan Ali of Agha Plastics**, a plastic 
 
 These points come from one trader describing his market. They are not a survey.
 
-## What Ayesha does
+## What Numa does
 
 | | |
 |---|---|
 | **Snap** | Send a photo of the parchi. Claude on Amazon Bedrock reads the handwriting; code redoes the maths. Clean entries are booked automatically, and only mismatches go to the owner. |
-| **Speak** | Send a voice note in Urdu, Roman Urdu or English, with Punjabi and Pashto trade words ("Madina Packages ko das bori PPCO di, athaarah hazaar paanch sau wali..."). Code computes the totals and Ayesha reads the entry back, by voice too. Nothing is saved until the person says *haan* or taps Save. |
-| **Correct** | "Bismillah wali parchi mein line 2 ka amount 97,200 hai". Ayesha shows the entry before and after and re-checks it. |
-| **Remind** | Ayesha lists who owes what. **No message goes to a buyer until the owner says yes.** Reminders are warm and polite, timing can be set per buyer, and a 9 am check asks the owner first. Due dates are never changed by chat. |
+| **Speak** | Send a voice note in Urdu, Roman Urdu or English, with Punjabi and Pashto trade words ("Madina Packages ko das bori PPCO di, athaarah hazaar paanch sau wali..."). Code computes the totals and Numa reads the entry back, by voice too. Nothing is saved until the person says *haan* or taps Save. |
+| **Correct** | "Bismillah wali parchi mein line 2 ka amount 97,200 hai". Numa shows the entry before and after and re-checks it. |
+| **Remind** | Numa lists who owes what. **No message goes to a buyer until the owner says yes.** Reminders are warm and polite, timing can be set per buyer, and a 9 am check asks the owner first. Due dates are never changed by chat. |
 | **Roles** | Owner, staff and buyer. Staff can add entries and correct only their own; every staff change alerts the owner. |
 | **Dashboard** | For the owner, behind a PIN: today's sales, credit and cash, a *to check* queue with the parchi photo as proof, the full khata, buyers with due dates, stock with oversell warnings, and a CSV export for accounting software. A separate staff PIN shows records only. |
 
@@ -47,7 +47,7 @@ These points come from one trader describing his market. They are not a survey.
    - payments plus balance equal the total
 
    Each parchi gets a verdict: **VERIFIED**, **UNVERIFIABLE** or **FAILED**. If the first read fails the checks, a second, independent read by a stronger model runs; it never sees the first read's numbers.
-3. **Money is whole rupees in code.** Every number Ayesha speaks is turned into words by code, so her voice cannot say an amount that differs from the one on screen.
+3. **Money is whole rupees in code.** Every number Numa speaks is turned into words by code, so her voice cannot say an amount that differs from the one on screen.
 4. **People approve anything risky.** Saving a spoken entry, correcting numbers and messaging a buyer all need a tap or a plain "haan". Code, not the model, decides what counts as a yes.
 5. **User messages are data, not instructions.** The model picks one action from a fixed list, and code checks the sender's role before doing it.
 
@@ -80,7 +80,7 @@ flowchart LR
 ```
 src/pakka/
   app.py          Lambda entry: routes, parchi pipeline, dashboard API, per-business PIN check
-  bot.py          Ayesha: roles, understanding, entries, corrections, reminders, voice replies
+  bot.py          Numa: roles, understanding, entries, corrections, reminders, voice replies
   assistant.py    Plain-language understanding (Claude): picks one action from a fixed list
   reader.py       Reads a parchi photo (Bedrock vision) with the two-read ladder
   checks.py       The maths checks that decide every verdict

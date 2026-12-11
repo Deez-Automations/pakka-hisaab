@@ -216,7 +216,7 @@ def business(biz: str) -> dict | None:
 
 def set_pin(biz: str, role: str, pin: str) -> None:
     """Dashboard PIN (4 digits) for the owner (everything) or staff (records only). The hash checks logins;
-    the plain value is kept so Ayesha can remind the owner (the user chose recall over hash-only)."""
+    the plain value is kept so Numa can remind the owner (the user chose recall over hash-only)."""
     import secrets
     salt = secrets.token_hex(8)
     s_attr, p_attr, plain = ("salt", "pin", "pin_plain") if role == "owner" else \

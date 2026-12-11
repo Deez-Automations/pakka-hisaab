@@ -149,7 +149,7 @@ def process_photo(data: bytes, fmt: str, kind: str, sender: str, msg_id: str | N
 
 
 def book_told(fields: dict, kind: str, sender: str, sender_wa: str, via: str) -> dict:
-    """An entry the sender TOLD Ayesha (voice or text), read back by code and confirmed by them.
+    """An entry the sender TOLD Numa (voice or text), read back by code and confirmed by them.
     No paper to cross-check, so it is UNVERIFIABLE: booked, with a quick look for the owner."""
     all_entries = store.entries()
     known = sorted({e.get("party_key") for e in all_entries if e.get("party_key")})

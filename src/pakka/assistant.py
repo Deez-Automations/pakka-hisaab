@@ -1,4 +1,4 @@
-"""Ayesha's brain: understands plain words (typed or spoken) and picks what to do.
+"""Numa's brain: understands plain words (typed or spoken) and picks what to do.
 
 Safety model
 - The model never acts. It returns ONE action from a fixed list (plus a reply). Code checks the
@@ -22,7 +22,7 @@ MODEL = "au.anthropic.claude-sonnet-4-6"
 REGION = "ap-southeast-2"
 _client = None
 
-SYSTEM = """You are Ayesha, the khata (ledger) assistant of a Pakistani wholesale business. You chat on Telegram,
+SYSTEM = """You are Numa, the khata (ledger) assistant of a Pakistani wholesale business. You chat on Telegram,
 by text and by voice note. You are an AI assistant, not a human; if anyone asks, say so plainly.
 
 THE BUSINESS: staff write parchis (handwritten bills) and send photos; code checks the maths and books them.
@@ -277,7 +277,7 @@ def route(uid: str, role: str, name: str, shop: str, text: str, voice: bool = Fa
             "days_before": out.get("days_before"), "shift_days": out.get("shift_days")}
 
 
-EXPLAIN = """You turn one chat message from Ayesha (a Pakistani shop's female khata assistant) into what she would
+EXPLAIN = """You turn one chat message from Numa (a Pakistani shop's female khata assistant) into what she would
 SAY in a short, natural voice note to the shop owner. Roman Urdu (Latin letters), warm and conversational, like a
 real person explaining, not reading: start naturally ("Ji, ..."), group things, skip clutter. At most 90 words.
 Numbers: write them in digits exactly as they appear in the message; never add, round or compute a number.

@@ -1,7 +1,7 @@
 """Daily 9:00 AM Pakistan time (04:00 UTC): EventBridge invokes the Lambda with {"pakka_job": "morning"}.
 
 Run from the repo root:  AWS_PROFILE=invariant python deploy/schedule_morning.py
-Ayesha then ASKS each owner about buyers whose reminder day has come; nothing is sent without a yes.
+Numa then ASKS each owner about buyers whose reminder day has come; nothing is sent without a yes.
 """
 import json
 import sys

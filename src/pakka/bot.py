@@ -43,10 +43,10 @@ LIMIT_VOICE = 40         # voice notes per phone per day
 LIMIT_NEW_BIZ = 40       # new businesses per day across the bot
 _CTX = {"url": "", "shop": SHOP, "name": ""}
 
-HELP_STAFF = ("Hi, I'm Ayesha, the khata assistant for {shop} (I'm an AI assistant).\n"
+HELP_STAFF = ("Hi, I'm Numa, the khata assistant for {shop} (I'm an AI assistant).\n"
               "Send me a clear photo of each parchi and I'll check the maths and put it in the khata.\n"
               "For a purchase parchi, write 'purchase' in the caption. You can also just talk to me.")
-HELP_OWNER = ("Hi, I'm Ayesha, your khata assistant (an AI assistant).\n"
+HELP_OWNER = ("Hi, I'm Numa, your khata assistant (an AI assistant).\n"
               "Your staff send me parchi photos; I check the maths and book them. I only bother you when "
               "something doesn't add up.\n"
               "Send me parchi photos yourself, or just tell me a sale or payment in your own words. If you have "
@@ -114,7 +114,7 @@ def _first(name: str) -> str:
 def _owner_welcome(name: str, pin: str, spin: str, biz: str) -> str:
     inv = (store.business(biz) or {}).get("invites") or {}
     staff = _link(inv.get("staff", "")) if biz != DEMO_BIZ else _link(tg.JOIN.get("staff", ""))
-    return (f"Assalam o Alaikum {_first(name)}! Main Ayesha hoon, aapki khata assistant (AI). Aapka private khata "
+    return (f"Assalam o Alaikum {_first(name)}! Main Numa hoon, aapki khata assistant (AI). Aapka private khata "
             f"tayyar hai, sirf aap aur aap ke bulaye hue log ise dekh sakte hain.\n\n"
             f"Dashboard: {dash_url()}\n"
             f"Owner PIN: {pin}  (sab kuch: hisaab, udhaar, reminders)\n"
@@ -126,7 +126,7 @@ def _owner_welcome(name: str, pin: str, spin: str, biz: str) -> str:
 
 def _staff_welcome(name: str, spin: str | None) -> str:
     pin = (f"Staff PIN: {spin}" if spin else "Staff PIN apne owner se le lein.")
-    return (f"Assalam o Alaikum {_first(name)}! Main Ayesha hoon, {_CTX['shop']} ki khata assistant (AI).\n\n"
+    return (f"Assalam o Alaikum {_first(name)}! Main Numa hoon, {_CTX['shop']} ki khata assistant (AI).\n\n"
             f"Parchi ki photo bhejein, ya bas bata dein kya becha ya kitni payment aayi. Main khate mein daal "
             f"doongi aur owner ko bata doongi. Aap sirf apni daali hui entries theek kar sakte hain.\n\n"
             f"Dashboard (sirf records): {dash_url()}\n{pin}")
@@ -140,7 +140,7 @@ _ROLE_NAME = {"owner": "Owner", "staff": "Staff", "buyer": "Buyer"}
 def _choose_seat(chat: str, human: str, role: str, name: str) -> None:
     take = role.startswith("take:")
     role = role.split(":")[-1]
-    """One person, several chats with Ayesha (private chat + groups), at most ONE chat per role, all tied to
+    """One person, several chats with Numa (private chat + groups), at most ONE chat per role, all tied to
     the business this person owns. Lets one phone show owner, staff and buyer side by side."""
     if role not in _ROLE_NAME or store.tg_user(chat):
         return
@@ -188,7 +188,7 @@ def _choose_seat(chat: str, human: str, role: str, name: str) -> None:
         _safe_send(T.send_text, chat, "Ye STAFF chat hai. " + _staff_welcome(name, store.get_pin(biz, "staff")))
     else:
         _safe_send(T.send_text, chat, f"Ye BUYER chat hai: {_CTX['shop']} ke payment reminders yahan aayenge, aur "
-                                      "sirf owner ki approval ke baad. (Ayesha, AI assistant)")
+                                      "sirf owner ki approval ke baad. (Numa, AI assistant)")
 
 
 def _choose_role(sender: str, choice: str, name: str) -> None:
@@ -229,7 +229,7 @@ def _tg_join(sender: str, code: str, name: str) -> None:
             _safe_send(T.send_text, sender, msg.format(shop=_CTX["shop"], url=dash_url()) +
                        ("\nPIN bhool gaye? Bas naya PIN maang lein." if r == "owner" else ""))
             return
-        _safe_send(T.send_buttons, sender, "Assalam o Alaikum! Main Ayesha hoon, ek khata assistant (AI). Parchi ki "
+        _safe_send(T.send_buttons, sender, "Assalam o Alaikum! Main Numa hoon, ek khata assistant (AI). Parchi ki "
                                            "photo ya aap ki baat se main pakka hisaab rakhti hoon.\n\n"
                                            "Pehle ye batayein, aap kaun hain?", ROLE_BUTTONS)
         return
@@ -254,7 +254,7 @@ def _tg_join(sender: str, code: str, name: str) -> None:
     store.add_event("phone_joined", {"by": f"{name or 'Someone'} ({r})", "role": r})
     if r == "buyer":
         _safe_send(T.send_text, sender, f"Aap {_CTX['shop']} ke buyer ke tor par jud gaye hain. Payment reminders "
-                                        "yahan aayenge, aur sirf owner ki approval ke baad. (Ayesha, AI assistant)")
+                                        "yahan aayenge, aur sirf owner ki approval ke baad. (Numa, AI assistant)")
     elif r == "staff":
         _safe_send(T.send_text, sender, _staff_welcome(name, store.new_pin(biz, "staff") if biz == DEMO_BIZ else None))
     else:
@@ -369,7 +369,7 @@ def _unreadable(e: dict) -> bool:
     return any(p.get("check") == "readable" for p in probs)
 
 
-_SENT: list[str] = []  # what the current chat received during this message (for Ayesha's memory)
+_SENT: list[str] = []  # what the current chat received during this message (for Numa's memory)
 
 
 def _safe_send(fn, *args):
@@ -415,7 +415,7 @@ def handle_message(m: dict, names: dict, url: str, process_photo, resolve) -> No
         return
     if TG and tg.is_group(sender) and not store.tg_user(sender):  # a new group chat: which role is it for?
         if store.claim_message(str(m.get("id"))):
-            _safe_send(T.send_buttons, sender, "Assalam o Alaikum! Main Ayesha hoon, khata assistant (AI).\n"
+            _safe_send(T.send_buttons, sender, "Assalam o Alaikum! Main Numa hoon, khata assistant (AI).\n"
                                                "Ye chat kis ke liye hai?", SEAT_BUTTONS)
         return
     if m.get("type") == "joined":
@@ -434,10 +434,10 @@ def handle_message(m: dict, names: dict, url: str, process_photo, resolve) -> No
             if m.get("type") == "text":
                 _understand(sender, "buyer", "Buyer", ((m.get("text") or {}).get("body") or "").strip(), False)
             else:
-                _safe_send(T.send_text, sender, f"Ji, main Ayesha hoon (AI). {_CTX['shop']} ke payment reminders yahan "
+                _safe_send(T.send_text, sender, f"Ji, main Numa hoon (AI). {_CTX['shop']} ke payment reminders yahan "
                                                 "aate hain. Kisi aur kaam ke liye dukaan se rabta karein.")
         elif TG and not store.tg_user(sender) and store.claim_message(str(m.get("id"))):
-            _safe_send(T.send_text, sender, "Hi, I'm Ayesha, a khata assistant. Send /start to open your own "
+            _safe_send(T.send_text, sender, "Hi, I'm Numa, a khata assistant. Send /start to open your own "
                                             "khata, or use the join link your shop owner sent you.")
         return  # WhatsApp: unknown number ignored, nothing stored
     if not store.claim_message(str(m.get("id"))):
@@ -458,7 +458,7 @@ def handle_message(m: dict, names: dict, url: str, process_photo, resolve) -> No
             return
         e = process_photo(data, fmt, kind_from_caption(media.get("caption")), label, None, sender)
         if _unreadable(e):
-            resolve(e["id"], "retake", {}, "Ayesha (bot)")
+            resolve(e["id"], "retake", {}, "Numa (bot)")
             _safe_send(T.send_text, sender, "I could not read this parchi clearly. " + RETAKE_TIPS)
             return
         _safe_send(T.send_text, sender, receipt(e))
@@ -581,7 +581,7 @@ def _say(to: str, text: str, spoken: bool, buttons: list[tuple[str, str]] | None
 
 
 def _remember(sender: str, who: str, user_said: str | None = None) -> None:
-    """Keep Ayesha's memory true: the last assistant turn becomes exactly what this chat received."""
+    """Keep Numa's memory true: the last assistant turn becomes exactly what this chat received."""
     if not _SENT:
         return
     key = f"{sender}:{who}"
@@ -866,7 +866,7 @@ def _do(sender: str, who: str, action: str, pin_for: str = "owner") -> None:
         store.clear_pending(sender)
         if TG and _CTX.get("msg_id"):
             tg.clear_messages(sender, _CTX["msg_id"] + 1)
-        _safe_send(T.send_text, sender, f"Nayi chat. Main Ayesha hoon, {_CTX['shop']} ki khata assistant. "
+        _safe_send(T.send_text, sender, f"Nayi chat. Main Numa hoon, {_CTX['shop']} ki khata assistant. "
                                         "Bataiye kya karna hai? (Khata wesa hi hai, sirf chat saaf hui hai.)")
         return
     if action in ("show_pin", "dashboard_link"):
@@ -970,7 +970,7 @@ def warm_reminder(name: str, amount: int, due: str | None, early: bool) -> str:
         body = (f"{_CTX['shop']} ki taraf se yaad dihani: aap ki {rs(amount)} ki payment {_nice_date(due)} ko due "
                 f"{'thi' if due and due < ledger.now_pkt().date().isoformat() else 'hai'}. Jab suhoolat ho, ada kar dijiye.")
     return (f"Assalam o Alaikum {who} sahab, umeed hai aap khairiyat se honge.\n{body}\n"
-            f"Shukriya! (Ayesha, {_CTX['shop']} ki AI assistant)")
+            f"Shukriya! (Numa, {_CTX['shop']} ki AI assistant)")
 
 
 def reminder_text(r: dict) -> str:

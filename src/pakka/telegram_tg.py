@@ -168,7 +168,7 @@ def send_voice(to: str, mp3: bytes, caption: str = "", buttons: list[tuple[str, 
                                                                  for i, t in buttons[:3]]})
     body = b"".join(f"--{b}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n".encode()
                     for k, v in fields.items())
-    body += (f"--{b}\r\nContent-Disposition: form-data; name=\"voice\"; filename=\"ayesha.mp3\"\r\n"
+    body += (f"--{b}\r\nContent-Disposition: form-data; name=\"voice\"; filename=\"numa.mp3\"\r\n"
              f"Content-Type: audio/mpeg\r\n\r\n").encode() + mp3 + f"\r\n--{b}--\r\n".encode()
     req = urllib.request.Request(f"{API}/bot{TOKEN}/sendVoice", data=body, method="POST",
                                  headers={"Content-Type": f"multipart/form-data; boundary={b}"})
@@ -185,7 +185,7 @@ def send_voice(to: str, mp3: bytes, caption: str = "", buttons: list[tuple[str, 
 
 
 def send_action(to: str, action: str = "typing") -> None:
-    """'typing' / 'record_voice' indicator while Ayesha works; never blocks the reply."""
+    """'typing' / 'record_voice' indicator while Numa works; never blocks the reply."""
     try:
         _call("sendChatAction", {"chat_id": _chat(to), "action": action}, timeout=5)
     except WhatsAppError:
