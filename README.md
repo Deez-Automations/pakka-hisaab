@@ -6,7 +6,7 @@
 
 Pakka Hisaab is **Numa**, an AI khata (ledger) assistant that lives in the chat a wholesale shop already uses. Staff send a photo of the handwritten parchi, or simply say what they sold. Numa reads it, **code checks every sum**, clean entries go into the khata, and the owner only hears about the ones that do not add up.
 
-**Demo video (90 s):** [docs/pakka-hisaab-demo.mp4](docs/pakka-hisaab-demo.mp4)
+**Demo video (2 min 15 s, 1080p, with sound):** [watch or download](https://github.com/Deez-Automations/pakka-hisaab/releases/download/v1.0/pakka-hisaab-demo-1080p.mp4) · [release page](https://github.com/Deez-Automations/pakka-hisaab/releases/tag/v1.0)
 
 ---
 
@@ -92,7 +92,7 @@ src/pakka/
   web/index.html  Owner and staff dashboard
 deploy/           Deploy script, demo data loader, voice layer, Telegram setup, 9 am schedule
 tests/            41 unit tests
-docs/             Banner and demo video
+docs/             Banner
 ```
 
 ## Run it
